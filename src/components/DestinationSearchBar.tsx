@@ -161,11 +161,11 @@ export const DestinationSearchBar: React.FC<DestinationSearchBarProps> = ({
 
   return (
     <div ref={containerRef} className="relative w-full pointer-events-auto">
-      <div className="flex items-center gap-2 min-h-[46px] px-3.5 rounded-2xl bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border border-slate-200/90 dark:border-slate-700/90 shadow-lg focus-within:border-sky-500">
+      <div className="flex items-center gap-2.5 h-11 px-4 rounded-full bg-white/88 dark:bg-[#191D24]/88 backdrop-blur-xl border border-slate-200/80 dark:border-white/12 shadow-[0_6px_24px_rgba(15,23,42,0.10)] dark:shadow-[0_8px_28px_rgba(0,0,0,0.45)] focus-within:border-sky-500/70 transition-colors">
         {destination ? (
           <Navigation className="w-4 h-4 text-sky-600 dark:text-sky-400 shrink-0" />
         ) : (
-          <Search className="w-4 h-4 text-slate-400 shrink-0" />
+          <Search className="w-4 h-4 text-slate-400 dark:text-slate-400 shrink-0" />
         )}
         <input
           type="text"
@@ -177,7 +177,7 @@ export const DestinationSearchBar: React.FC<DestinationSearchBarProps> = ({
           }}
           placeholder="¿A dónde vas? (evita la lluvia)"
           aria-label="Buscar destino para calcular ruta evitando la lluvia"
-          className="flex-1 min-w-0 bg-transparent text-sm font-medium text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none py-2"
+          className="flex-1 min-w-0 bg-transparent text-[13px] font-medium text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-400 focus:outline-none py-1.5"
         />
         {(query.length > 0 || destination) && (
           <button
@@ -189,7 +189,7 @@ export const DestinationSearchBar: React.FC<DestinationSearchBarProps> = ({
               onClearDestination();
             }}
             aria-label="Limpiar destino"
-            className="w-8 h-8 -mr-1 rounded-full flex items-center justify-center text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-700 dark:hover:text-slate-200"
+            className="w-7 h-7 -mr-1.5 rounded-full flex items-center justify-center text-slate-400 hover:bg-slate-200/70 dark:hover:bg-white/10 hover:text-slate-700 dark:hover:text-slate-200 transition-colors"
           >
             <X className="w-4 h-4" />
           </button>
@@ -197,7 +197,7 @@ export const DestinationSearchBar: React.FC<DestinationSearchBarProps> = ({
       </div>
 
       {showDropdown && (
-        <div className="absolute left-0 right-0 mt-2 rounded-2xl bg-white/98 dark:bg-slate-900/98 backdrop-blur-md border border-slate-200 dark:border-slate-700 shadow-2xl overflow-hidden z-40 max-h-72 overflow-y-auto">
+        <div className="absolute left-0 right-0 mt-2 rounded-2xl bg-white/95 dark:bg-[#161A22]/96 backdrop-blur-xl border border-slate-200/85 dark:border-white/12 shadow-2xl overflow-hidden z-40 max-h-72 overflow-y-auto">
           {loading && (
             <p className="px-4 py-3 text-xs text-slate-500 dark:text-slate-400">
               Buscando lugares...

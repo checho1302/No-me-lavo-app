@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  AdvancedMarker,
   APIProvider,
   Map as GoogleMap,
   useMap,
@@ -42,10 +41,15 @@ import {
   type LatLngPoint,
 } from '../utils/routeWeatherLogic';
 import {
+  DARK_MONOCHROME_CLEAN_STYLES,
+  LIGHT_MONOCHROME_CLEAN_STYLES,
+} from '../utils/cleanMapStyles';
+import {
   DestinationSearchBar,
   type RouteDestination,
 } from './DestinationSearchBar';
 import { LiveSpeedometer } from './LiveSpeedometer';
+import { MapPinOverlay } from './MapPinOverlay';
 import { TurnManeuverIcon } from './TurnManeuverIcon';
 import {
   WazeRouteController,
@@ -178,6 +182,16 @@ const MapOverlaysAndCamera: React.FC<{
     };
   }, [map, onUserDragMap, onMapHeadingChange]);
 
+  // Apply flat monochrome clean map styles reactively on theme switch (zero terrain texture, zero POIs)
+  useEffect(() => {
+    if (!map) return;
+    map.setOptions({
+      mapTypeId: 'roadmap',
+      styles: theme === 'dark' ? DARK_MONOCHROME_CLEAN_STYLES : LIGHT_MONOCHROME_CLEAN_STYLES,
+      backgroundColor: theme === 'dark' ? '#111419' : '#E8ECEF',
+    });
+  }, [map, theme]);
+
   // Live Google Traffic Layer
   useEffect(() => {
     if (!map) return;
@@ -190,7 +204,7 @@ const MapOverlaysAndCamera: React.FC<{
     };
   }, [map, showTraffic]);
 
-  // Bogotá 20 Localidades outline overlay via map.data
+  // Bogotá 20 Localidades subtle outline overlay via map.data (hidden during active route navigation)
   useEffect(() => {
     if (!map || !bogotaGeoJson) return;
     if (!dataLoadedRef.current) {
@@ -201,15 +215,17 @@ const MapOverlaysAndCamera: React.FC<{
         // Ignore malformed GeoJSON gracefully
       }
     }
+    const visible = !activeRoute;
     map.data.setStyle({
-      strokeColor: theme === 'dark' ? '#94A3B8' : '#334155',
-      strokeWeight: 1.2,
-      strokeOpacity: 0.55,
-      fillColor: '#64748B',
-      fillOpacity: 0.02,
+      visible,
+      strokeColor: theme === 'dark' ? '#94A3B8' : '#475569',
+      strokeWeight: 0.9,
+      strokeOpacity: theme === 'dark' ? 0.42 : 0.45,
+      fillColor: theme === 'dark' ? '#94A3B8' : '#64748B',
+      fillOpacity: theme === 'dark' ? 0.14 : 0.015,
       clickable: false,
     });
-  }, [map, bogotaGeoJson, theme]);
+  }, [map, bogotaGeoJson, theme, activeRoute]);
 
   // Live IDIGER 1399BOG Radar Reflectivity GroundOverlay
   useEffect(() => {
@@ -375,10 +391,10 @@ export const WazeGoogleMap: React.FC<WazeGoogleMapProps> = ({
   onRouteActiveChange,
   onNavigatingChange,
 }) => {
-  const [showTraffic, setShowTraffic] = useState(true);
+  const [showTraffic, setShowTraffic] = useState(false);
   const [showRadar, setShowRadar] = useState(true);
-  const [showStations, setShowStations] = useState(true);
-  const [radarOpacity, setRadarOpacity] = useState(0.72);
+  const [showStations, setShowStations] = useState(false);
+  const [radarOpacity, setRadarOpacity] = useState(0.68);
   const [showLegend, setShowLegend] = useState(false);
 
   const [destination, setDestination] = useState<RouteDestination | null>(null);
@@ -560,19 +576,25 @@ export const WazeGoogleMap: React.FC<WazeGoogleMapProps> = ({
     );
   }, [activeRoute, isNavigating, activeStepIdx]);
 
+  const activeMapStyles = useMemo(
+    () => (theme === 'dark' ? DARK_MONOCHROME_CLEAN_STYLES : LIGHT_MONOCHROME_CLEAN_STYLES),
+    [theme]
+  );
+
   return (
     <APIProvider
       apiKey={apiKey}
       language="es"
       region="CO"
-      libraries={['places', 'routes', 'marker']}
+      libraries={['places', 'routes']}
     >
-      <div className="fixed inset-0 z-0 overflow-hidden bg-slate-200 dark:bg-[#0B1320]">
-        {/* Full-Screen Modern Google Map with Mandatory mapId & Usage Attribution */}
+      <div className="fixed inset-0 z-0 overflow-hidden bg-[#E8ECEF] dark:bg-[#111419]">
+        {/* Full-Screen Flat Clean Monochrome Google Map (Zero POIs, Zero Terrain Texture) */}
         <GoogleMap
-          mapId="DEMO_MAP_ID"
           internalUsageAttributionIds={['gmp_mcp_codeassist_v1_aistudio']}
-          colorScheme={theme === 'dark' ? 'DARK' : 'LIGHT'}
+          mapTypeId="roadmap"
+          styles={activeMapStyles}
+          backgroundColor={theme === 'dark' ? '#111419' : '#E8ECEF'}
           defaultCenter={{ lat: 4.635, lng: -74.085 }}
           defaultZoom={12}
           gestureHandling="greedy"
@@ -620,8 +642,8 @@ export const WazeGoogleMap: React.FC<WazeGoogleMapProps> = ({
             onSelectRoute={setSelectedRouteId}
           />
 
-          {/* Driver Position Marker: Waze 3D Navigation Chevron or Live GPS Dot */}
-          <AdvancedMarker
+          {/* Driver Position Marker: Waze 3D Navigation Chevron or Clean Blue GPS Dot */}
+          <MapPinOverlay
             position={driverPosition}
             title={gpsStatus === 'active' ? 'Tu ubicación GPS en vivo' : `Tu posición · ${center.locality}`}
             zIndex={50}
@@ -664,18 +686,18 @@ export const WazeGoogleMap: React.FC<WazeGoogleMapProps> = ({
                 <div
                   className={`absolute inset-0 rounded-full ${
                     gpsStatus === 'active'
-                      ? 'bg-sky-500/25 animate-ping'
-                      : 'bg-sky-500/15'
+                      ? 'bg-[#1A73E8]/30 animate-ping'
+                      : 'bg-[#1A73E8]/28'
                   }`}
                 />
-                <div className="relative w-5 h-5 rounded-full bg-sky-600 border-[3px] border-white shadow-lg" />
+                <div className="relative w-4 h-4 rounded-full bg-[#1A73E8] border-[2.5px] border-white shadow-[0_2px_8px_rgba(26,115,232,0.55)]" />
               </div>
             )}
-          </AdvancedMarker>
+          </MapPinOverlay>
 
           {/* Unmistakable Destination Marker ("a dónde va a ir") */}
           {destination && (
-            <AdvancedMarker
+            <MapPinOverlay
               position={{ lat: destination.lat, lng: destination.lng }}
               title={`Destino: ${destination.name}`}
               zIndex={48}
@@ -694,11 +716,12 @@ export const WazeGoogleMap: React.FC<WazeGoogleMapProps> = ({
                   <circle cx="16" cy="15" r="5" fill="#FFFFFF" />
                 </svg>
               </div>
-            </AdvancedMarker>
+            </MapPinOverlay>
           )}
 
-          {/* All 69 Live IDIGER SAB Bogotá Triangle Stations (△) */}
+          {/* Optional Live IDIGER SAB Bogotá Triangle Stations (hidden by default for clean map) */}
           {showStations &&
+            !isNavigating &&
             stations.map((st) => {
               const r = st.latestReading;
               const isIdiger = st.source === 'IDIGER';
@@ -706,11 +729,12 @@ export const WazeGoogleMap: React.FC<WazeGoogleMapProps> = ({
               const isRaining = Boolean(r.isRainingNow);
 
               return (
-                <AdvancedMarker
+                <MapPinOverlay
                   key={st.id}
                   position={{ lat: st.latitude, lng: st.longitude }}
                   title={`${st.name} · ${(r.accDayMm ?? 0).toFixed(1)} mm hoy`}
                   zIndex={isRaining ? 35 : 15}
+                  interactive={true}
                   onClick={() => onSelectStation(st)}
                 >
                   {isIdiger ? (
@@ -757,14 +781,14 @@ export const WazeGoogleMap: React.FC<WazeGoogleMapProps> = ({
                       style={{ backgroundColor: sab.tier === 'none' ? '#059669' : sab.color }}
                     />
                   )}
-                </AdvancedMarker>
+                </MapPinOverlay>
               );
             })}
         </GoogleMap>
 
-        {/* Waze-Style "¿A dónde vas?" Floating Search Bar */}
+        {/* Top-Center Frosted Pill "¿A dónde vas?" Search Bar */}
         {!isNavigating && (
-          <div className="fixed top-[68px] sm:top-4 left-3.5 right-3.5 sm:left-1/2 sm:-translate-x-1/2 sm:right-auto sm:w-[360px] md:w-[400px] z-20 pointer-events-none pt-safe">
+          <div className="fixed top-[62px] sm:top-3.5 left-3.5 right-3.5 sm:left-1/2 sm:-translate-x-1/2 sm:right-auto sm:w-[320px] md:w-[375px] z-20 pointer-events-none pt-safe">
             <DestinationSearchBar
               destination={destination}
               originCenter={currentUserPoint}
@@ -906,14 +930,14 @@ export const WazeGoogleMap: React.FC<WazeGoogleMapProps> = ({
           </div>
         )}
 
-        {/* Right Edge Minimal Map Controls: Overview/Follow Toggle + Traffic + Zoom + Recenter */}
+        {/* Right Edge Minimal Circular & Capsule Frosted Map Controls */}
         <div
-          className={`fixed right-3.5 z-20 flex flex-col gap-2 transition-all ${
+          className={`fixed right-3.5 sm:right-4 z-20 flex flex-col gap-2 transition-all ${
             destination
               ? isNavigating
                 ? 'bottom-[142px] sm:bottom-36'
                 : 'bottom-[332px] sm:bottom-72'
-              : 'bottom-28 sm:bottom-12'
+              : 'bottom-[86px] sm:bottom-10'
           }`}
         >
           {activeRoute && (
@@ -925,10 +949,10 @@ export const WazeGoogleMap: React.FC<WazeGoogleMapProps> = ({
               }}
               aria-label={cameraMode === 'overview' ? 'Volver a vista cercana' : 'Ver toda la ruta'}
               title={cameraMode === 'overview' ? 'Vista cercana' : 'Ver ruta completa'}
-              className={`w-11 h-11 rounded-2xl backdrop-blur-md border shadow-lg flex items-center justify-center transition-colors ${
+              className={`w-10 h-10 rounded-full backdrop-blur-xl border shadow-[0_6px_22px_rgba(15,23,42,0.12)] dark:shadow-[0_8px_24px_rgba(0,0,0,0.45)] flex items-center justify-center transition-colors ${
                 cameraMode === 'overview'
-                  ? 'bg-[#0F213D] dark:bg-sky-500 text-white border-[#0F213D] dark:border-sky-400'
-                  : 'bg-white/92 dark:bg-slate-900/92 text-slate-700 dark:text-slate-200 border-slate-200/80 dark:border-slate-700/80'
+                  ? 'bg-sky-500 text-white border-sky-400'
+                  : 'bg-white/88 dark:bg-[#1A1E26]/88 text-slate-700 dark:text-slate-200 border-slate-200/80 dark:border-white/12 hover:bg-white dark:hover:bg-[#232833]'
               }`}
             >
               <Maximize2 className="w-4 h-4" />
@@ -941,21 +965,21 @@ export const WazeGoogleMap: React.FC<WazeGoogleMapProps> = ({
             aria-pressed={showTraffic}
             aria-label={showTraffic ? 'Ocultar tráfico en vivo' : 'Mostrar tráfico en vivo'}
             title={showTraffic ? 'Tráfico activo' : 'Activar tráfico'}
-            className={`w-11 h-11 rounded-2xl backdrop-blur-md border shadow-lg flex items-center justify-center transition-colors ${
+            className={`w-10 h-10 rounded-full backdrop-blur-xl border shadow-[0_6px_22px_rgba(15,23,42,0.12)] dark:shadow-[0_8px_24px_rgba(0,0,0,0.45)] flex items-center justify-center transition-colors ${
               showTraffic
-                ? 'bg-[#0F213D] dark:bg-sky-500 text-white border-[#0F213D] dark:border-sky-400'
-                : 'bg-white/92 dark:bg-slate-900/92 text-slate-700 dark:text-slate-200 border-slate-200/80 dark:border-slate-700/80'
+                ? 'bg-sky-500 text-white border-sky-400'
+                : 'bg-white/88 dark:bg-[#1A1E26]/88 text-slate-700 dark:text-slate-200 border-slate-200/80 dark:border-white/12 hover:bg-white dark:hover:bg-[#232833]'
             }`}
           >
             <TrafficCone className="w-4 h-4" />
           </button>
 
-          <div className="flex flex-col rounded-2xl bg-white/92 dark:bg-slate-900/92 backdrop-blur-md border border-slate-200/80 dark:border-slate-700/80 shadow-lg overflow-hidden">
+          <div className="flex flex-col rounded-full bg-white/88 dark:bg-[#1A1E26]/88 backdrop-blur-xl border border-slate-200/80 dark:border-white/12 shadow-[0_6px_22px_rgba(15,23,42,0.12)] dark:shadow-[0_8px_24px_rgba(0,0,0,0.45)] overflow-hidden">
             <button
               type="button"
               onClick={() => setZoomDelta((z) => ({ seq: z.seq + 1, delta: 1 }))}
               aria-label="Acercar mapa"
-              className="w-11 h-11 flex items-center justify-center text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 border-b border-slate-200/70 dark:border-slate-800"
+              className="w-10 h-10 flex items-center justify-center text-slate-700 dark:text-slate-200 hover:bg-slate-900/5 dark:hover:bg-white/10 border-b border-slate-200/70 dark:border-white/10 transition-colors"
             >
               <Plus className="w-4 h-4" />
             </button>
@@ -963,7 +987,7 @@ export const WazeGoogleMap: React.FC<WazeGoogleMapProps> = ({
               type="button"
               onClick={() => setZoomDelta((z) => ({ seq: z.seq + 1, delta: -1 }))}
               aria-label="Alejar mapa"
-              className="w-11 h-11 flex items-center justify-center text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+              className="w-10 h-10 flex items-center justify-center text-slate-700 dark:text-slate-200 hover:bg-slate-900/5 dark:hover:bg-white/10 transition-colors"
             >
               <Minus className="w-4 h-4" />
             </button>
@@ -980,21 +1004,21 @@ export const WazeGoogleMap: React.FC<WazeGoogleMapProps> = ({
             }}
             aria-label="Centrar en mi ubicación GPS"
             title={gpsStatus === 'active' ? 'Centrar en mi GPS' : 'Activar mi GPS'}
-            className={`w-11 h-11 rounded-2xl backdrop-blur-md border shadow-lg flex items-center justify-center transition-colors ${
+            className={`w-10 h-10 rounded-full backdrop-blur-xl border shadow-[0_6px_22px_rgba(15,23,42,0.12)] dark:shadow-[0_8px_24px_rgba(0,0,0,0.45)] flex items-center justify-center transition-colors ${
               gpsStatus === 'active'
-                ? 'bg-white/92 dark:bg-slate-900/92 text-sky-600 dark:text-sky-400 border-sky-300/80 dark:border-sky-600/80 hover:bg-slate-100 dark:hover:bg-slate-800'
-                : 'bg-white/92 dark:bg-slate-900/92 text-slate-700 dark:text-slate-200 border-slate-200/80 dark:border-slate-700/80 hover:bg-slate-100 dark:hover:bg-slate-800'
+                ? 'bg-white/88 dark:bg-[#1A1E26]/88 text-sky-600 dark:text-sky-400 border-sky-300/80 dark:border-sky-500/40 hover:bg-white dark:hover:bg-[#232833]'
+                : 'bg-white/88 dark:bg-[#1A1E26]/88 text-slate-700 dark:text-slate-200 border-slate-200/80 dark:border-white/12 hover:bg-white dark:hover:bg-[#232833]'
             }`}
           >
-            <Crosshair className={`w-4 h-4 ${gpsStatus === 'locating' ? 'animate-pulse text-sky-600' : ''}`} />
+            <Crosshair className={`w-4 h-4 ${gpsStatus === 'locating' ? 'animate-pulse text-sky-500' : ''}`} />
           </button>
         </div>
 
-        {/* Bottom-Left Collapsible SAB Legend (only when no route card covers bottom-left) */}
+        {/* Bottom-Left Compact Frosted "Escala" Pill & Legend Popover */}
         {!destination && (
-          <div className="fixed left-3.5 bottom-6 z-20 flex flex-col items-start gap-2 pb-safe">
+          <div className="fixed left-3.5 sm:left-4 bottom-[86px] sm:bottom-9 z-20 flex flex-col items-start gap-2 pb-safe">
             {showLegend && (
-              <div className="w-56 rounded-2xl bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border border-slate-200/90 dark:border-slate-700/90 p-3 shadow-xl text-xs space-y-2.5">
+              <div className="w-56 rounded-2xl bg-white/95 dark:bg-[#161A22]/96 backdrop-blur-xl border border-slate-200/85 dark:border-white/12 p-3 shadow-2xl text-xs space-y-2.5">
                 <div className="flex items-center justify-between gap-2">
                   <p className="font-bold text-slate-900 dark:text-white font-display">
                     Lluvia hoy (SAB)
@@ -1003,7 +1027,7 @@ export const WazeGoogleMap: React.FC<WazeGoogleMapProps> = ({
                     type="button"
                     onClick={() => setShowLegend(false)}
                     aria-label="Cerrar leyenda"
-                    className="w-7 h-7 flex items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+                    className="w-7 h-7 flex items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-white/10"
                   >
                     <X className="w-3.5 h-3.5" />
                   </button>
@@ -1018,7 +1042,7 @@ export const WazeGoogleMap: React.FC<WazeGoogleMapProps> = ({
                     </div>
                   ))}
                 </div>
-                <div className="pt-2 border-t border-slate-200/80 dark:border-slate-800 space-y-1">
+                <div className="pt-2 border-t border-slate-200/80 dark:border-white/10 space-y-1">
                   <p className="text-[11px] font-medium text-slate-600 dark:text-slate-300">
                     Radar IDIGER + Tráfico vivo
                   </p>
@@ -1038,20 +1062,20 @@ export const WazeGoogleMap: React.FC<WazeGoogleMapProps> = ({
               onClick={() => setShowLegend((v) => !v)}
               aria-expanded={showLegend}
               aria-label="Ver escala de colores de lluvia"
-              className="h-11 px-3.5 rounded-full bg-white/92 dark:bg-slate-900/92 backdrop-blur-md border border-slate-200/80 dark:border-slate-700/80 shadow-lg inline-flex items-center gap-2 text-xs font-semibold text-slate-800 dark:text-slate-100 hover:bg-white dark:hover:bg-slate-800"
+              className="h-10 px-3.5 rounded-full bg-white/88 dark:bg-[#171B22]/88 backdrop-blur-xl border border-slate-200/80 dark:border-white/12 shadow-[0_6px_22px_rgba(15,23,42,0.12)] dark:shadow-[0_8px_24px_rgba(0,0,0,0.45)] inline-flex items-center gap-2 text-xs font-semibold text-slate-800 dark:text-slate-100 hover:bg-white dark:hover:bg-[#1F242E] transition-colors"
             >
-              <Info className="w-4 h-4 text-sky-600 dark:text-sky-400 shrink-0" />
-              <span className="hidden sm:inline">Escala</span>
+              <Info className="w-4 h-4 text-sky-500 shrink-0" />
+              <span>Escala</span>
             </button>
           </div>
         )}
 
-        {/* Compact Radar & Map Layers Bar (when toggled from Wheel -> Radar) */}
+        {/* Compact Radar & Map Layers Bar (when toggled from Bottom Dock -> Radar) */}
         {radarBarOpen && !destination && (
-          <div className="fixed bottom-24 left-1/2 -translate-x-1/2 z-20 w-[calc(100%-24px)] max-w-md rounded-2xl bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border border-slate-200/90 dark:border-slate-700/90 shadow-xl p-3 space-y-2.5">
+          <div className="fixed bottom-[84px] sm:bottom-24 left-1/2 -translate-x-1/2 z-20 w-[calc(100%-24px)] max-w-md rounded-2xl bg-white/95 dark:bg-[#161A22]/95 backdrop-blur-xl border border-slate-200/85 dark:border-white/12 shadow-2xl p-3 space-y-2.5">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 min-w-0">
-                <Layers className="w-4 h-4 text-sky-600 dark:text-sky-400 shrink-0" />
+                <Layers className="w-4 h-4 text-sky-500 shrink-0" />
                 <span className="text-xs font-bold text-slate-900 dark:text-white truncate">
                   Capas en vivo · Tráfico y Radar IDIGER
                 </span>
@@ -1061,7 +1085,7 @@ export const WazeGoogleMap: React.FC<WazeGoogleMapProps> = ({
                   type="button"
                   onClick={onRefreshRadar}
                   aria-label="Actualizar radar"
-                  className="w-8 h-8 rounded-lg flex items-center justify-center text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+                  className="w-8 h-8 rounded-lg flex items-center justify-center text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/10"
                 >
                   <RefreshCw className="w-3.5 h-3.5" />
                 </button>

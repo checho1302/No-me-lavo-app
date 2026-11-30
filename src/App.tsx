@@ -46,7 +46,7 @@ import {
 } from './utils/routeWeatherLogic';
 import { formatTemperature } from './utils/weatherLogic';
 
-const PREFS_STORAGE_KEY = 'nomelavo_prefs_v1';
+const PREFS_STORAGE_KEY = 'nomelavo_prefs_v2';
 
 const DEFAULT_PREFS: UserPreferences = {
   tempUnit: 'C',
@@ -54,7 +54,7 @@ const DEFAULT_PREFS: UserPreferences = {
   defaultRadiusKm: 10,
   gpsEnabled: false,
   pushEnabled: false,
-  theme: 'light',
+  theme: 'dark',
 };
 
 function loadPreferences(): UserPreferences {
@@ -563,9 +563,25 @@ export default function App() {
 
   const activeLocalityName = weather?.location.locality ?? selectedLoc.locality;
   const activeCityName = weather?.location.city ?? selectedLoc.city;
+  const currentRainProbPct = useMemo(() => {
+    const directProb = weather?.rainfall.probabilityPct;
+    if (typeof directProb === 'number' && Number.isFinite(directProb)) {
+      return Math.round(directProb);
+    }
+    const hourlyProb = forecast?.hourly?.[0]?.precipitationProbPct;
+    if (typeof hourlyProb === 'number' && Number.isFinite(hourlyProb)) {
+      return Math.round(hourlyProb);
+    }
+    return null;
+  }, [weather?.rainfall.probabilityPct, forecast]);
+
+  const weatherSummaryLine = useMemo(() => {
+    const cond = weather?.current.conditionLabel || weather?.rainfall.levelLabel || 'En vivo';
+    return currentRainProbPct !== null ? `${cond} · ${currentRainProbPct}% prob.` : cond;
+  }, [weather?.current.conditionLabel, weather?.rainfall.levelLabel, currentRainProbPct]);
 
   return (
-    <div className="relative h-[100dvh] w-screen overflow-hidden select-none bg-slate-200 dark:bg-[#0B1320]">
+    <div className="relative h-[100dvh] w-screen overflow-hidden select-none bg-[#E8ECEF] dark:bg-[#111419]">
       {/* Mandatory Google Maps Platform Demo Quota Notice (only visible if quota is exceeded) */}
       {quotaExceeded && (
         <div className="bg-amber-50 border-b border-amber-200 text-amber-900 px-4 py-2.5 text-xs md:text-sm text-center sticky top-0 z-50 shadow-sm">
@@ -629,42 +645,36 @@ export default function App() {
         />
       ) : null}
 
-      {/* 2. Top Floating Minimal Header: Brand + Weather Chip (Left) & Profile Circle (Right) */}
+      {/* 2. Top Floating Minimal Header: Frosted Weather Pill (Left) & Profile Circle (Right) */}
       {!isNavigating && (
-        <header className="fixed top-0 left-0 right-0 z-20 px-3.5 pt-3.5 sm:px-5 sm:pt-4 flex items-start justify-between gap-3 pointer-events-none pt-safe">
-          {/* Compact Brand + Active Location & Live Weather Card */}
+        <header className="fixed top-0 left-0 right-0 z-20 px-3.5 pt-3 sm:px-4 sm:pt-3.5 flex items-start justify-between gap-3 pointer-events-none pt-safe">
+          {/* Compact Frosted-Glass Live Weather & Locality Pill */}
           <button
             type="button"
             onClick={() => setLocationSheetOpen(true)}
             aria-label={`Cambiar ubicación: ${activeLocalityName}, ${activeCityName}`}
-            className="pointer-events-auto min-h-[48px] max-w-[calc(100vw-88px)] sm:max-w-[235px] pl-2.5 pr-3 py-1.5 rounded-2xl bg-white/92 dark:bg-slate-900/92 backdrop-blur-md border border-slate-200/80 dark:border-slate-700/80 shadow-lg hover:bg-white dark:hover:bg-slate-900 flex items-center gap-2.5 text-left transition-colors"
+            className="pointer-events-auto h-11 max-w-[calc(100vw-84px)] sm:max-w-[260px] pl-1.5 pr-3.5 rounded-full bg-white/88 dark:bg-[#171B22]/88 backdrop-blur-xl border border-slate-200/80 dark:border-white/12 shadow-[0_6px_24px_rgba(15,23,42,0.10)] dark:shadow-[0_8px_28px_rgba(0,0,0,0.45)] hover:bg-white dark:hover:bg-[#1D222B]/95 flex items-center gap-2.5 text-left transition-colors"
           >
-            <div className="w-9 h-9 rounded-xl bg-[#0F213D] dark:bg-sky-500 text-white flex items-center justify-center shrink-0">
-              <CloudRain className="w-5 h-5" />
+            <div className="w-8 h-8 rounded-full bg-sky-100/90 dark:bg-sky-500/20 text-sky-600 dark:text-sky-400 flex items-center justify-center shrink-0">
+              <CloudRain className="w-4 h-4" />
             </div>
-            <div className="min-w-0">
-              <div className="flex items-center gap-1.5">
-                <span className="text-sm font-extrabold font-display tracking-tight text-slate-900 dark:text-white whitespace-nowrap">
-                  No me lavo app
-                </span>
-                {weather?.current.temperatureC !== null && weather?.current.temperatureC !== undefined && (
-                  <span className="text-xs font-bold font-mono tabular-nums text-sky-700 dark:text-sky-400 whitespace-nowrap">
-                    {formatTemperature(weather.current.temperatureC, preferences.tempUnit)}
-                  </span>
-                )}
-              </div>
-              <div className="flex items-center gap-1 text-xs text-slate-600 dark:text-slate-300 truncate">
-                <span className="truncate font-medium">{activeLocalityName}</span>
-                <span aria-hidden="true">·</span>
-                <span className="truncate text-slate-500 dark:text-slate-400">
-                  {weather?.rainfall.levelLabel ?? 'En vivo'}
-                </span>
+            {weather?.current.temperatureC !== null && weather?.current.temperatureC !== undefined && (
+              <span className="text-[20px] font-bold font-display tracking-tight tabular-nums text-slate-900 dark:text-white leading-none shrink-0">
+                {formatTemperature(weather.current.temperatureC, preferences.tempUnit).replace(/[CF]$/, '')}
+              </span>
+            )}
+            <div className="min-w-0 flex flex-col justify-center">
+              <div className="flex items-center gap-0.5 text-xs font-semibold text-slate-900 dark:text-white leading-tight">
+                <span className="truncate">{activeLocalityName}</span>
                 <ChevronDown className="w-3.5 h-3.5 text-slate-400 shrink-0" />
               </div>
+              <p className="text-[10px] font-medium text-slate-500 dark:text-slate-400 leading-tight truncate">
+                {weatherSummaryLine}
+              </p>
             </div>
           </button>
 
-          {/* Top-Right Profile Circle ("un círculo para el perfil") */}
+          {/* Top-Right Minimal Frosted Profile Circle */}
           <button
             type="button"
             onClick={() => {
@@ -673,15 +683,15 @@ export default function App() {
             }}
             aria-label="Abrir perfil"
             title="Perfil"
-            className="pointer-events-auto relative w-12 h-12 sm:w-13 sm:h-13 rounded-full bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-2 border-[#0F213D]/15 dark:border-sky-400/35 shadow-lg hover:scale-105 active:scale-95 flex items-center justify-center text-[#0F213D] dark:text-sky-300 transition-transform shrink-0"
+            className="pointer-events-auto relative w-11 h-11 rounded-full bg-white/88 dark:bg-[#171B22]/88 backdrop-blur-xl border border-slate-200/80 dark:border-white/12 shadow-[0_6px_24px_rgba(15,23,42,0.10)] dark:shadow-[0_8px_28px_rgba(0,0,0,0.45)] hover:bg-white dark:hover:bg-[#1D222B]/95 active:scale-95 flex items-center justify-center text-slate-700 dark:text-slate-200 transition-all shrink-0"
           >
-            <User className="w-5 h-5" />
-            {preferences.gpsEnabled && (
-              <span
-                aria-hidden="true"
-                className="absolute bottom-0.5 right-0.5 w-3 h-3 rounded-full bg-emerald-500 border-2 border-white dark:border-slate-900"
-              />
-            )}
+            <User className="w-[18px] h-[18px] stroke-[1.9]" />
+            <span
+              aria-hidden="true"
+              className={`absolute top-2 right-2 w-2 h-2 rounded-full border border-white dark:border-[#171B22] ${
+                preferences.gpsEnabled ? 'bg-emerald-500' : 'bg-emerald-500/85'
+              }`}
+            />
           </button>
         </header>
       )}

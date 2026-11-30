@@ -55,8 +55,9 @@ export const FullScreenWeatherMap: React.FC<FullScreenWeatherMapProps> = ({
   const lastCityRef = useRef<string>('');
 
   const [showRadar, setShowRadar] = useState(true);
+  const [showStations, setShowStations] = useState(false);
   const [radarMode, setRadarMode] = useState<'idiger' | 'rainviewer'>('idiger');
-  const [radarOpacity, setRadarOpacity] = useState(0.75);
+  const [radarOpacity, setRadarOpacity] = useState(0.68);
   const [frameIndex, setFrameIndex] = useState(0);
   const [isPlaying, setIsPlaying] = useState(false);
   const [showLegend, setShowLegend] = useState(false);
@@ -122,7 +123,7 @@ export const FullScreenWeatherMap: React.FC<FullScreenWeatherMapProps> = ({
     }
   }, [center.latitude, center.longitude, center.city, center.locality, isBogota]);
 
-  // Basemap layer matching SAB topographic style in light mode, clean dark canvas in dark mode
+  // Flat minimal monochrome basemap (no terrain relief texture, zero POI clutter)
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
@@ -133,12 +134,13 @@ export const FullScreenWeatherMap: React.FC<FullScreenWeatherMapProps> = ({
 
     const tileUrl =
       theme === 'dark'
-        ? 'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}'
-        : 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}';
+        ? 'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png'
+        : 'https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png';
 
     baseLayerRef.current = L.tileLayer(tileUrl, {
-      attribution: '© Esri · SAB IDIGER',
-      maxZoom: 18,
+      attribution: '© OpenStreetMap · © CARTO · SAB IDIGER',
+      subdomains: 'abcd',
+      maxZoom: 19,
     }).addTo(map);
   }, [theme]);
 
@@ -156,11 +158,11 @@ export const FullScreenWeatherMap: React.FC<FullScreenWeatherMapProps> = ({
 
     localitiesLayerRef.current = L.geoJSON(bogotaGeoJson as GeoJSON.GeoJsonObject, {
       style: {
-        color: theme === 'dark' ? '#94A3B8' : '#334155',
-        weight: 1.25,
-        opacity: 0.72,
-        fillColor: theme === 'dark' ? '#38BDF8' : '#64748B',
-        fillOpacity: 0.03,
+        color: theme === 'dark' ? '#94A3B8' : '#475569',
+        weight: 0.9,
+        opacity: 0.45,
+        fillColor: theme === 'dark' ? '#94A3B8' : '#64748B',
+        fillOpacity: theme === 'dark' ? 0.12 : 0.015,
       },
       interactive: false,
     }).addTo(map);
@@ -218,11 +220,12 @@ export const FullScreenWeatherMap: React.FC<FullScreenWeatherMapProps> = ({
     }
   }, [showRadar, radarMode, isBogota, radar, frames, frameIndex, radarOpacity]);
 
-  // All 69 live IDIGER SAB triangle markers + national stations
+  // Optional live IDIGER SAB triangle markers (hidden by default for clean map)
   useEffect(() => {
     const group = markersGroupRef.current;
     if (!group) return;
     group.clearLayers();
+    if (!showStations) return;
 
     for (const st of stations) {
       const icon = createStationLeafletIcon(st);
@@ -240,7 +243,7 @@ export const FullScreenWeatherMap: React.FC<FullScreenWeatherMapProps> = ({
       marker.on('click', () => onSelectStation(st));
       marker.addTo(group);
     }
-  }, [stations, onSelectStation]);
+  }, [stations, showStations, onSelectStation]);
 
   const activeFrame = frames[frameIndex] ?? frames[frames.length - 1] ?? null;
 
@@ -255,7 +258,7 @@ export const FullScreenWeatherMap: React.FC<FullScreenWeatherMapProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-0 overflow-hidden bg-slate-200 dark:bg-[#0B1320]">
+    <div className="fixed inset-0 z-0 overflow-hidden bg-[#E8ECEF] dark:bg-[#111419]">
       {/* 100% Full-Screen Leaflet Map */}
       <div
         ref={mapContainerRef}
@@ -263,14 +266,14 @@ export const FullScreenWeatherMap: React.FC<FullScreenWeatherMapProps> = ({
         aria-label="Mapa en vivo de lluvia y estaciones de No me lavo"
       />
 
-      {/* Minimal Floating Zoom & Recenter Controls (Right Edge, Middle-Lower) */}
-      <div className="fixed right-3.5 bottom-28 sm:bottom-12 z-20 flex flex-col gap-2">
-        <div className="flex flex-col rounded-2xl bg-white/92 dark:bg-slate-900/92 backdrop-blur-md border border-slate-200/80 dark:border-slate-700/80 shadow-lg overflow-hidden">
+      {/* Minimal Floating Circular & Capsule Controls (Right Edge) */}
+      <div className="fixed right-3.5 sm:right-4 bottom-[86px] sm:bottom-10 z-20 flex flex-col gap-2">
+        <div className="flex flex-col rounded-full bg-white/88 dark:bg-[#1A1E26]/88 backdrop-blur-xl border border-slate-200/80 dark:border-white/12 shadow-lg overflow-hidden">
           <button
             type="button"
             onClick={() => mapRef.current?.zoomIn()}
             aria-label="Acercar mapa"
-            className="w-11 h-11 flex items-center justify-center text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 border-b border-slate-200/70 dark:border-slate-800"
+            className="w-10 h-10 flex items-center justify-center text-slate-700 dark:text-slate-200 hover:bg-slate-900/5 dark:hover:bg-white/10 border-b border-slate-200/70 dark:border-white/10"
           >
             <Plus className="w-4 h-4" />
           </button>
@@ -278,7 +281,7 @@ export const FullScreenWeatherMap: React.FC<FullScreenWeatherMapProps> = ({
             type="button"
             onClick={() => mapRef.current?.zoomOut()}
             aria-label="Alejar mapa"
-            className="w-11 h-11 flex items-center justify-center text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+            className="w-10 h-10 flex items-center justify-center text-slate-700 dark:text-slate-200 hover:bg-slate-900/5 dark:hover:bg-white/10"
           >
             <Minus className="w-4 h-4" />
           </button>
@@ -289,16 +292,16 @@ export const FullScreenWeatherMap: React.FC<FullScreenWeatherMapProps> = ({
           onClick={handleRecenter}
           aria-label={isBogota ? 'Centrar en toda Bogotá' : 'Centrar en mi ubicación'}
           title={isBogota ? 'Ver toda Bogotá' : 'Centrar'}
-          className="w-11 h-11 rounded-2xl bg-white/92 dark:bg-slate-900/92 backdrop-blur-md border border-slate-200/80 dark:border-slate-700/80 shadow-lg flex items-center justify-center text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+          className="w-10 h-10 rounded-full bg-white/88 dark:bg-[#1A1E26]/88 backdrop-blur-xl border border-slate-200/80 dark:border-white/12 shadow-lg flex items-center justify-center text-slate-700 dark:text-slate-200 hover:bg-white dark:hover:bg-[#232833]"
         >
           <Crosshair className="w-4 h-4" />
         </button>
       </div>
 
       {/* Collapsible SAB Legend Button & Card (Bottom-Left) */}
-      <div className="fixed left-3.5 bottom-6 z-20 flex flex-col items-start gap-2 pb-safe">
+      <div className="fixed left-3.5 sm:left-4 bottom-[86px] sm:bottom-9 z-20 flex flex-col items-start gap-2 pb-safe">
         {showLegend && (
-          <div className="w-56 rounded-2xl bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border border-slate-200/90 dark:border-slate-700/90 p-3 shadow-xl text-xs space-y-2.5">
+          <div className="w-56 rounded-2xl bg-white/95 dark:bg-[#161A22]/96 backdrop-blur-xl border border-slate-200/85 dark:border-white/12 p-3 shadow-2xl text-xs space-y-2.5">
             <div className="flex items-center justify-between gap-2">
               <p className="font-bold text-slate-900 dark:text-white font-display">
                 Lluvia hoy (SAB)
@@ -307,7 +310,7 @@ export const FullScreenWeatherMap: React.FC<FullScreenWeatherMapProps> = ({
                 type="button"
                 onClick={() => setShowLegend(false)}
                 aria-label="Cerrar leyenda"
-                className="w-7 h-7 flex items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+                className="w-7 h-7 flex items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-white/10"
               >
                 <X className="w-3.5 h-3.5" />
               </button>
@@ -327,7 +330,7 @@ export const FullScreenWeatherMap: React.FC<FullScreenWeatherMapProps> = ({
                 </div>
               ))}
             </div>
-            <div className="pt-2 border-t border-slate-200/80 dark:border-slate-800 space-y-1">
+            <div className="pt-2 border-t border-slate-200/80 dark:border-white/10 space-y-1">
               <p className="text-[11px] font-medium text-slate-600 dark:text-slate-300">
                 Radar IDIGER (dBZ)
               </p>
@@ -351,16 +354,16 @@ export const FullScreenWeatherMap: React.FC<FullScreenWeatherMapProps> = ({
           onClick={() => setShowLegend((v) => !v)}
           aria-expanded={showLegend}
           aria-label="Ver escala de colores de lluvia"
-          className="h-11 px-3.5 rounded-full bg-white/92 dark:bg-slate-900/92 backdrop-blur-md border border-slate-200/80 dark:border-slate-700/80 shadow-lg inline-flex items-center gap-2 text-xs font-semibold text-slate-800 dark:text-slate-100 hover:bg-white dark:hover:bg-slate-800"
+          className="h-10 px-3.5 rounded-full bg-white/88 dark:bg-[#171B22]/88 backdrop-blur-xl border border-slate-200/80 dark:border-white/12 shadow-lg inline-flex items-center gap-2 text-xs font-semibold text-slate-800 dark:text-slate-100 hover:bg-white dark:hover:bg-[#1F242E]"
         >
-          <Info className="w-4 h-4 text-sky-600 dark:text-sky-400 shrink-0" />
-          <span className="hidden sm:inline">Escala</span>
+          <Info className="w-4 h-4 text-sky-500 shrink-0" />
+          <span>Escala</span>
         </button>
       </div>
 
-      {/* Compact Floating Radar Control Bar (only visible when toggled via Wheel -> Radar) */}
+      {/* Compact Floating Radar Control Bar (only visible when toggled via Dock -> Radar) */}
       {radarBarOpen && (
-        <div className="fixed bottom-24 left-1/2 -translate-x-1/2 z-20 w-[calc(100%-24px)] max-w-md rounded-2xl bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border border-slate-200/90 dark:border-slate-700/90 shadow-xl p-3 space-y-2.5">
+        <div className="fixed bottom-[84px] sm:bottom-24 left-1/2 -translate-x-1/2 z-20 w-[calc(100%-24px)] max-w-md rounded-2xl bg-white/95 dark:bg-[#161A22]/96 backdrop-blur-xl border border-slate-200/85 dark:border-white/12 shadow-2xl p-3 space-y-2.5">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2 min-w-0">
               <Layers className="w-4 h-4 text-sky-600 dark:text-sky-400 shrink-0" />
@@ -399,6 +402,17 @@ export const FullScreenWeatherMap: React.FC<FullScreenWeatherMapProps> = ({
               }`}
             >
               {showRadar ? 'Radar: Sí' : 'Radar: No'}
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowStations((v) => !v)}
+              className={`min-h-[36px] px-3 rounded-xl text-xs font-semibold transition-colors ${
+                showStations
+                  ? 'bg-[#0F213D] dark:bg-sky-500 text-white'
+                  : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
+              }`}
+            >
+              {showStations ? 'Estaciones: Sí' : 'Estaciones: No'}
             </button>
 
             {isBogota && (
