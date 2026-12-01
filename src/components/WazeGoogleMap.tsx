@@ -49,13 +49,6 @@ import {
   getReferenceMapTypeId,
 } from '../utils/cleanMapStyles';
 import {
-  createViewportTransform,
-  drawBogotaLocalitiesCanvas,
-  parseBogotaLocalitiesGeoJson,
-  projectBogotaAreas,
-  type ParsedBogotaAreas,
-} from '../utils/bogotaCanvasOverlay';
-import {
   DestinationSearchBar,
   type RouteDestination,
 } from './DestinationSearchBar';
@@ -138,156 +131,6 @@ function getDropletPixelSize(tier: string): number {
       return 21;
   }
 }
-
-/**
- * Crisp 2D Canvas Google Maps OverlayView rendering Bogotá's hairline internal locality
- * borders, dotted outer urban boundary (excluding Sumapaz), and collision-checked labels.
- */
-const BogotaLocalitiesCanvasOverlay: React.FC<{
-  areas: ParsedBogotaAreas | null;
-  theme: 'light' | 'dark';
-  showLabels: boolean;
-}> = ({ areas, theme, showLabels }) => {
-  const map = useMap();
-  const propsRef = useRef({ areas, theme, showLabels });
-  propsRef.current = { areas, theme, showLabels };
-  const redrawRef = useRef<() => void>(() => {});
-
-  useEffect(() => {
-    if (!map) return;
-    const activeMap = map;
-
-    const OVERSCAN_RATIO = 0.5;
-
-    class LocalitiesOverlay extends google.maps.OverlayView {
-      canvas: HTMLCanvasElement;
-      frameId = 0;
-      listeners: google.maps.MapsEventListener[] = [];
-      covered: { x0: number; y0: number; x1: number; y1: number; zoom: number } | null = null;
-
-      constructor() {
-        super();
-        this.canvas = document.createElement('canvas');
-      }
-
-      onAdd() {
-        const s = this.canvas.style;
-        s.position = 'absolute';
-        s.pointerEvents = 'none';
-        s.willChange = 'transform';
-        this.getPanes()?.overlayLayer.appendChild(this.canvas);
-        this.listeners.push(activeMap.addListener('idle', () => this.schedule(true)));
-      }
-
-      onRemove() {
-        cancelAnimationFrame(this.frameId);
-        this.listeners.forEach((l) => l.remove());
-        this.listeners = [];
-        this.canvas.remove();
-      }
-
-      draw() {
-        this.schedule(false);
-      }
-
-      schedule(force: boolean) {
-        if (force) this.covered = null;
-        if (!this.frameId) {
-          this.frameId = requestAnimationFrame(() => {
-            this.frameId = 0;
-            this.renderIfNeeded();
-          });
-        }
-      }
-
-      renderIfNeeded() {
-        const projection = this.getProjection();
-        const bounds = activeMap.getBounds();
-        if (!projection || !bounds) return;
-
-        const zoom = activeMap.getZoom() ?? 12;
-        const ne = projection.fromLatLngToDivPixel(bounds.getNorthEast());
-        const sw = projection.fromLatLngToDivPixel(bounds.getSouthWest());
-        if (!ne || !sw) return;
-
-        const view = { x0: sw.x, y0: ne.y, x1: ne.x, y1: sw.y };
-        const cov = this.covered;
-        if (
-          cov &&
-          cov.zoom === zoom &&
-          view.x0 >= cov.x0 &&
-          view.y0 >= cov.y0 &&
-          view.x1 <= cov.x1 &&
-          view.y1 <= cov.y1
-        ) {
-          return;
-        }
-
-        const vw = view.x1 - view.x0;
-        const vh = view.y1 - view.y0;
-        const padX = Math.round(vw * OVERSCAN_RATIO);
-        const padY = Math.round(vh * OVERSCAN_RATIO);
-        const cw = Math.round(vw + padX * 2);
-        const ch = Math.round(vh + padY * 2);
-        const left = view.x0 - padX;
-        const top = view.y0 - padY;
-        const dpr = Math.min(2, window.devicePixelRatio || 1);
-
-        const targetW = Math.round(cw * dpr);
-        const targetH = Math.round(ch * dpr);
-        if (this.canvas.width !== targetW || this.canvas.height !== targetH) {
-          this.canvas.width = targetW;
-          this.canvas.height = targetH;
-          this.canvas.style.width = `${cw}px`;
-          this.canvas.style.height = `${ch}px`;
-        }
-        this.canvas.style.left = `${left}px`;
-        this.canvas.style.top = `${top}px`;
-
-        const ctx = this.canvas.getContext('2d');
-        if (!ctx) return;
-        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-
-        const cur = propsRef.current;
-        const mapCenter = activeMap.getCenter();
-        const centerPx = mapCenter ? projection.fromLatLngToDivPixel(mapCenter) : null;
-        if (!mapCenter || !centerPx) return;
-
-        const transform = createViewportTransform(
-          mapCenter.lat(),
-          mapCenter.lng(),
-          { x: centerPx.x - left, y: centerPx.y - top },
-          zoom
-        );
-
-        drawBogotaLocalitiesCanvas(
-          ctx,
-          cw,
-          ch,
-          transform,
-          cur.areas ? projectBogotaAreas(cur.areas) : null,
-          { theme: cur.theme, zoom, showLabels: cur.showLabels }
-        );
-        this.covered = { x0: left, y0: top, x1: left + cw, y1: top + ch, zoom };
-      }
-    }
-
-    const overlay = new LocalitiesOverlay();
-    overlay.setMap(activeMap);
-    redrawRef.current = () => overlay.schedule(true);
-
-    return () => {
-      overlay.setMap(null);
-      redrawRef.current = () => {};
-    };
-  }, [map]);
-
-  useEffect(() => {
-    redrawRef.current();
-  }, [areas, theme, showLabels]);
-
-  return null;
-};
 
 /**
  * Imperative Google Maps layers & Waze-style follow-me camera controller:
@@ -756,11 +599,6 @@ export const WazeGoogleMap: React.FC<WazeGoogleMapProps> = ({
     [theme]
   );
 
-  const parsedBogotaAreas = useMemo(
-    () => parseBogotaLocalitiesGeoJson(bogotaGeoJson),
-    [bogotaGeoJson]
-  );
-
   return (
     <APIProvider
       apiKey={apiKey}
@@ -782,11 +620,6 @@ export const WazeGoogleMap: React.FC<WazeGoogleMapProps> = ({
           clickableIcons={false}
           className="w-full h-full"
         >
-          <BogotaLocalitiesCanvasOverlay
-            areas={parsedBogotaAreas}
-            theme={theme}
-            showLabels={!activeRoute}
-          />
           <MapOverlaysAndCamera
             center={{
               latitude: center.latitude,

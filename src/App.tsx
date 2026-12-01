@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { ChevronDown, CloudRain, User, X } from 'lucide-react';
+import { CheckCircle2, ChevronDown, CloudRain, Route, User, X } from 'lucide-react';
 import { COLOMBIA_LOCALITIES } from './data/colombiaCatalog';
 import { AlertsSheet } from './components/AlertsSheet';
 import { ForecastSheet } from './components/ForecastSheet';
@@ -7,7 +7,8 @@ import { FullScreenWeatherMap } from './components/FullScreenWeatherMap';
 import { FunctionWheel, type WheelActionId } from './components/FunctionWheel';
 import { LocationSheet } from './components/LocationSheet';
 import { OfflineBanner } from './components/PWAInstallButton';
-import { ProfileSheet } from './components/ProfileSheet';
+import { ProfileSheet, type ProfileTab } from './components/ProfileSheet';
+import type { RodadaGpsStatus } from './components/PassportPlacesSection';
 import type { FuelGpsTrackingStatus } from './components/VehicleExpensesSection';
 import { ReportSheet } from './components/ReportSheet';
 import { StationDetailSheet } from './components/StationDetailSheet';
@@ -48,10 +49,26 @@ import {
 import { formatTemperature } from './utils/weatherLogic';
 import {
   calculateGpsSegmentKm,
+  formatDecimalEs,
+  formatVehicleSummaryTitle,
+  isVehicleRegistered,
   loadVehicleProfileState,
   saveVehicleProfileState,
   type VehicleProfileState,
 } from './utils/vehicleLogic';
+import {
+  applyGpsFixToRodada,
+  evaluateGpsCheckIns,
+  finishRodadaSession,
+  formatDistanceMetersEs,
+  haversineDistanceMeters,
+  loadMotoPassportState,
+  saveMotoPassportState,
+  startRodadaSession,
+  type MotoPassportState,
+  type PassportPlace,
+  type RodadaGpsFix,
+} from './utils/passportLogic';
 
 const PREFS_STORAGE_KEY = 'nomelavo_prefs_v2';
 
@@ -127,6 +144,7 @@ export default function App() {
   const [wheelOpen, setWheelOpen] = useState(false);
   const [radarBarOpen, setRadarBarOpen] = useState(false);
   const [profileSheetOpen, setProfileSheetOpen] = useState(false);
+  const [profileInitialTab, setProfileInitialTab] = useState<ProfileTab>('pasaporte');
   const [locationSheetOpen, setLocationSheetOpen] = useState(false);
   const [stationsSheetOpen, setStationsSheetOpen] = useState(false);
   const [forecastSheetOpen, setForecastSheetOpen] = useState(false);
@@ -161,6 +179,131 @@ export default function App() {
     setVehicleState(next);
     saveVehicleProfileState(next);
   }, []);
+
+  // Lifted Pasaporte Motero & active GPS rodada state (auto-checks off visited places in background)
+  const [passportState, setPassportState] = useState<MotoPassportState>(() =>
+    loadMotoPassportState()
+  );
+  const [rodadaGpsStatus, setRodadaGpsStatus] = useState<RodadaGpsStatus>('idle');
+  const [rodadaGpsError, setRodadaGpsError] = useState<string | null>(null);
+  const [stampToastPlace, setStampToastPlace] = useState<string | null>(null);
+  const lastRodadaGpsRef = React.useRef<RodadaGpsFix | null>(null);
+
+  const handlePassportStateChange = useCallback((next: MotoPassportState) => {
+    setPassportState(next);
+    saveMotoPassportState(next);
+  }, []);
+
+  const showStampToast = useCallback((placeName: string) => {
+    setStampToastPlace(placeName);
+  }, []);
+
+  useEffect(() => {
+    if (!stampToastPlace) return;
+    const timer = window.setTimeout(() => setStampToastPlace(null), 5500);
+    return () => window.clearTimeout(timer);
+  }, [stampToastPlace]);
+
+  const handleStartRodada = useCallback(
+    (options?: { title?: string; targetPlaceId?: string | null }) => {
+      setRodadaGpsError(null);
+      lastRodadaGpsRef.current = null;
+      setPassportState((prev) => {
+        const started = startRodadaSession(prev, options);
+        saveMotoPassportState(started);
+        return started;
+      });
+    },
+    []
+  );
+
+  const handleFinishRodada = useCallback(
+    (saveToHistory = true) => {
+      lastRodadaGpsRef.current = null;
+      setRodadaGpsStatus('idle');
+      setRodadaGpsError(null);
+      const vehicleLabel = isVehicleRegistered(vehicleState.vehicle)
+        ? formatVehicleSummaryTitle(vehicleState.vehicle)
+        : undefined;
+      setPassportState((prev) => {
+        const { nextState } = finishRodadaSession(prev, {
+          vehicleLabel,
+          saveToHistory,
+        });
+        saveMotoPassportState(nextState);
+        return nextState;
+      });
+    },
+    [vehicleState.vehicle]
+  );
+
+  const handleDeleteRodada = useCallback((id: string) => {
+    setPassportState((prev) => {
+      const next: MotoPassportState = {
+        ...prev,
+        rodadasHistory: prev.rodadasHistory.filter((r) => r.id !== id),
+      };
+      saveMotoPassportState(next);
+      return next;
+    });
+  }, []);
+
+  const handleVerifyPlaceGps = useCallback(
+    (place: PassportPlace): { checkedIn: boolean; message: string } => {
+      if (gpsStatus !== 'active' || !liveGps) {
+        return {
+          checkedIn: false,
+          message: 'Activa tu GPS para verificar la llegada a este destino.',
+        };
+      }
+      const distM = haversineDistanceMeters(
+        liveGps.lat,
+        liveGps.lng,
+        place.latitude,
+        place.longitude
+      );
+      if (distM <= place.checkInRadiusM) {
+        const nowIso = new Date().toISOString();
+        setPassportState((prev) => {
+          const check = evaluateGpsCheckIns(
+            prev.places,
+            liveGps.lat,
+            liveGps.lng,
+            liveGps.accuracyM,
+            nowIso,
+            prev.activeRodada?.checkedInPlaceIds ?? []
+          );
+          const next: MotoPassportState = {
+            ...prev,
+            places: check.updatedPlaces,
+            activeRodada: prev.activeRodada
+              ? {
+                  ...prev.activeRodada,
+                  checkedInPlaceIds: Array.from(
+                    new Set([
+                      ...prev.activeRodada.checkedInPlaceIds,
+                      ...check.newlyVisitedIds,
+                    ])
+                  ),
+                }
+              : null,
+          };
+          saveMotoPassportState(next);
+          return next;
+        });
+        showStampToast(place.name);
+        return {
+          checkedIn: true,
+          message: `¡Sello chuleado por GPS en ${place.name}!`,
+        };
+      }
+      return {
+        checkedIn: false,
+        message: `Estás a ${formatDistanceMetersEs(distM)} de ${place.name}. Activa "Rodar hacia acá" y al llegar se chulea solo.`,
+      };
+    },
+    [gpsStatus, liveGps, showStampToast]
+  );
 
   const handleResetFuelAnchor = useCallback(() => {
     lastFuelGpsRef.current = null;
@@ -250,6 +393,77 @@ export default function App() {
       navigator.geolocation.clearWatch(watchId);
     };
   }, [vehicleState.fuelTracker.trackingActive]);
+
+  // Continuous background GPS tracker for active Rodada + automatic Pasaporte Motero place check-in
+  const isRodadaActive = Boolean(passportState.activeRodada?.active);
+  useEffect(() => {
+    if (!isRodadaActive) {
+      setRodadaGpsStatus('idle');
+      return;
+    }
+    if (typeof navigator === 'undefined' || !('geolocation' in navigator)) {
+      setRodadaGpsStatus('error');
+      setRodadaGpsError('Tu navegador no soporta GPS para el auto-chulito de rodada.');
+      return;
+    }
+
+    setRodadaGpsStatus('locating');
+    setRodadaGpsError(null);
+
+    const watchId = navigator.geolocation.watchPosition(
+      (pos) => {
+        const lat = pos.coords.latitude;
+        const lng = pos.coords.longitude;
+        const accuracyM = Number.isFinite(pos.coords.accuracy) ? pos.coords.accuracy : null;
+        const speedKmh =
+          typeof pos.coords.speed === 'number' && Number.isFinite(pos.coords.speed) && pos.coords.speed >= 0
+            ? pos.coords.speed * 3.6
+            : null;
+        const timestampMs =
+          typeof pos.timestamp === 'number' && pos.timestamp > 0 ? pos.timestamp : Date.now();
+
+        setRodadaGpsStatus('tracking');
+        setRodadaGpsError(null);
+
+        const nextFix: RodadaGpsFix = { lat, lng, accuracyM, speedKmh, timestampMs };
+        const prevFix = lastRodadaGpsRef.current;
+
+        let unlockedName: string | null = null;
+        setPassportState((prev) => {
+          if (!prev.activeRodada?.active) return prev;
+          const result = applyGpsFixToRodada(prev, prevFix, nextFix);
+          if (result.deltaKm > 0 || !prevFix) {
+            lastRodadaGpsRef.current = nextFix;
+          }
+          if (result.newlyCheckedInPlaces.length > 0) {
+            unlockedName = result.newlyCheckedInPlaces[0].name;
+          }
+          if (result.deltaKm > 0 || result.newlyCheckedInPlaces.length > 0) {
+            saveMotoPassportState(result.nextState);
+            return result.nextState;
+          }
+          return prev;
+        });
+
+        if (unlockedName) {
+          showStampToast(unlockedName);
+        }
+      },
+      (err) => {
+        setRodadaGpsStatus('error');
+        if (err.code === err.PERMISSION_DENIED) {
+          setRodadaGpsError('Permiso de ubicación denegado. Activa el GPS para chulear destinos automáticamente.');
+        } else {
+          setRodadaGpsError('Buscando señal GPS para tu rodada...');
+        }
+      },
+      { enableHighAccuracy: true, maximumAge: 3000, timeout: 15000 }
+    );
+
+    return () => {
+      navigator.geolocation.clearWatch(watchId);
+    };
+  }, [isRodadaActive, showStampToast]);
 
   // Sync Tailwind .dark class on <html>
   useEffect(() => {
@@ -809,21 +1023,76 @@ export default function App() {
             type="button"
             onClick={() => {
               setWheelOpen(false);
+              setProfileInitialTab('pasaporte');
               setProfileSheetOpen(true);
             }}
             aria-label="Abrir perfil"
-            title="Perfil"
+            title="Pasaporte Motero y Perfil"
             className="pointer-events-auto relative w-11 h-11 rounded-full liquid-glass liquid-glass-interactive flex items-center justify-center text-slate-800 dark:text-slate-100 shrink-0"
           >
             <User className="w-[18px] h-[18px] stroke-[1.9]" />
             <span
               aria-hidden="true"
               className={`absolute top-2 right-2 w-2 h-2 rounded-full border border-white/90 dark:border-slate-900/90 ${
-                preferences.gpsEnabled ? 'bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.8)]' : 'bg-emerald-500/85'
+                isRodadaActive
+                  ? 'bg-emerald-400 animate-pulse shadow-[0_0_8px_rgba(52,211,153,0.95)]'
+                  : preferences.gpsEnabled
+                    ? 'bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.8)]'
+                    : 'bg-emerald-500/85'
               }`}
             />
           </button>
         </header>
+      )}
+
+      {/* Active GPS Rodada Floating Pill (only visible while riding & sheet is closed) */}
+      {isRodadaActive && !profileSheetOpen && !isNavigating && passportState.activeRodada && (
+        <div
+          className={`fixed ${
+            showQuotaBanner ? 'top-[152px] sm:top-[106px]' : 'top-[114px] sm:top-[66px]'
+          } left-3.5 sm:left-4 z-20 pointer-events-none pt-safe`}
+        >
+          <button
+            type="button"
+            onClick={() => {
+              setProfileInitialTab('rodadas');
+              setProfileSheetOpen(true);
+            }}
+            aria-label="Ver rodada GPS activa"
+            className="pointer-events-auto h-9 px-3.5 rounded-full liquid-glass liquid-glass-interactive inline-flex items-center gap-2 text-xs font-semibold text-slate-900 dark:text-white"
+          >
+            <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse shrink-0" />
+            <Route className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+            <span className="tabular-nums">
+              {formatDecimalEs(passportState.activeRodada.distanceKm, 1)} km
+            </span>
+            {passportState.activeRodada.checkedInPlaceIds.length > 0 && (
+              <span className="text-emerald-700 dark:text-emerald-300 tabular-nums">
+                · {passportState.activeRodada.checkedInPlaceIds.length} sellos
+              </span>
+            )}
+          </button>
+        </div>
+      )}
+
+      {/* Celebratory GPS Stamp Check-in Toast */}
+      {stampToastPlace && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed top-16 left-1/2 -translate-x-1/2 z-[60] max-w-[calc(100vw-28px)] px-4 py-2.5 rounded-full liquid-glass-emerald text-white text-xs font-bold inline-flex items-center gap-2 shadow-xl"
+        >
+          <CheckCircle2 className="w-4 h-4 shrink-0" />
+          <span className="truncate">¡Sello chuleado por GPS! · {stampToastPlace}</span>
+          <button
+            type="button"
+            onClick={() => setStampToastPlace(null)}
+            aria-label="Cerrar notificación de sello"
+            className="w-6 h-6 rounded-full bg-white/15 flex items-center justify-center shrink-0"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
       )}
 
       {/* 3. Bottom-Center Liquid Glass Dock */}
@@ -855,6 +1124,7 @@ export default function App() {
       {/* 4. Simple On-Demand Modals / Bottom Sheets */}
       <ProfileSheet
         open={profileSheetOpen}
+        initialTab={profileInitialTab}
         onClose={() => setProfileSheetOpen(false)}
         preferences={preferences}
         activeLocation={{
@@ -864,6 +1134,8 @@ export default function App() {
           latitude: selectedLoc.latitude,
           longitude: selectedLoc.longitude,
         }}
+        liveCoords={liveGps ? { lat: liveGps.lat, lng: liveGps.lng } : null}
+        liveSpeedKmh={liveGps?.speedKmh ?? 0}
         favorites={favorites}
         gpsEnabled={preferences.gpsEnabled}
         vehicleState={vehicleState}
@@ -872,6 +1144,14 @@ export default function App() {
         fuelGpsError={fuelGpsError}
         onToggleFuelTracking={handleToggleFuelTracking}
         onResetFuelAnchor={handleResetFuelAnchor}
+        passportState={passportState}
+        onChangePassportState={handlePassportStateChange}
+        rodadaGpsStatus={rodadaGpsStatus}
+        rodadaGpsError={rodadaGpsError}
+        onStartRodada={handleStartRodada}
+        onFinishRodada={handleFinishRodada}
+        onDeleteRodada={handleDeleteRodada}
+        onVerifyPlaceGps={handleVerifyPlaceGps}
         onUpdatePreferences={updatePreferences}
         onRequestGps={handleRequestGps}
         onRevokeGps={handleRevokeGps}

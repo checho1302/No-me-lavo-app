@@ -22,12 +22,6 @@ import {
 import type { FavoriteLocation, RadarProductsResponse, WeatherStation } from '../types/weather';
 import { COLOMBIA_LOCALITIES } from '../data/colombiaCatalog';
 import {
-  createViewportTransform,
-  drawBogotaLocalitiesCanvas,
-  parseBogotaLocalitiesGeoJson,
-  projectBogotaAreas,
-} from '../utils/bogotaCanvasOverlay';
-import {
   evaluateRouteRainExposure,
   extractRainZones,
   formatDistanceEs,
@@ -93,7 +87,6 @@ export const FullScreenWeatherMap: React.FC<FullScreenWeatherMapProps> = ({
   onRouteActiveChange,
 }) => {
   const mapContainerRef = useRef<HTMLDivElement | null>(null);
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const mapRef = useRef<L.Map | null>(null);
   const baseLayerRef = useRef<L.TileLayer | null>(null);
   const refLayerRef = useRef<L.TileLayer | null>(null);
@@ -123,10 +116,7 @@ export const FullScreenWeatherMap: React.FC<FullScreenWeatherMapProps> = ({
 
   const isBogota = center.city.toLowerCase().includes('bogot');
   const frames = useMemo(() => radar?.frames ?? [], [radar]);
-  const parsedBogotaAreas = useMemo(
-    () => parseBogotaLocalitiesGeoJson(bogotaGeoJson),
-    [bogotaGeoJson]
-  );
+  void bogotaGeoJson;
 
   useEffect(() => {
     onRouteActiveChange?.(Boolean(destination));
@@ -363,56 +353,6 @@ export const FullScreenWeatherMap: React.FC<FullScreenWeatherMapProps> = ({
     }).addTo(map);
   }, [theme]);
 
-  // Crisp 2D Canvas Bogotá Localities Overlay (dotted outer urban perimeter, hairline dividers, collision-checked labels)
-  useEffect(() => {
-    const map = mapRef.current;
-    const canvas = canvasRef.current;
-    if (!map || !canvas) return;
-
-    const projected = parsedBogotaAreas ? projectBogotaAreas(parsedBogotaAreas) : null;
-    let rafId = 0;
-
-    const draw = () => {
-      rafId = 0;
-      const size = map.getSize();
-      const dpr = Math.min(2, window.devicePixelRatio || 1);
-      const targetW = Math.max(1, Math.round(size.x * dpr));
-      const targetH = Math.max(1, Math.round(size.y * dpr));
-      if (canvas.width !== targetW || canvas.height !== targetH) {
-        canvas.width = targetW;
-        canvas.height = targetH;
-      }
-      const ctx = canvas.getContext('2d');
-      if (!ctx) return;
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-
-      const c = map.getCenter();
-      const zoom = map.getZoom();
-      const transform = createViewportTransform(
-        c.lat,
-        c.lng,
-        { x: size.x / 2, y: size.y / 2 },
-        zoom
-      );
-      drawBogotaLocalitiesCanvas(ctx, size.x, size.y, transform, projected, {
-        theme,
-        zoom,
-        showLabels: zoom <= 13,
-      });
-    };
-
-    const schedule = () => {
-      if (!rafId) rafId = requestAnimationFrame(draw);
-    };
-
-    schedule();
-    map.on('move zoom viewreset resize zoomend moveend', schedule);
-    return () => {
-      cancelAnimationFrame(rafId);
-      map.off('move zoom viewreset resize zoomend moveend', schedule);
-    };
-  }, [parsedBogotaAreas, theme, destination]);
-
   // User GPS blue dot marker
   useEffect(() => {
     const map = mapRef.current;
@@ -588,13 +528,6 @@ export const FullScreenWeatherMap: React.FC<FullScreenWeatherMapProps> = ({
         ref={mapContainerRef}
         className="w-full h-full"
         aria-label="Mapa en vivo de lluvia y estaciones de No me lavo"
-      />
-
-      {/* Crisp 2D Canvas Bogotá Localities & Dotted Boundary Overlay */}
-      <canvas
-        ref={canvasRef}
-        className="pointer-events-none fixed inset-0 w-full h-full z-[420]"
-        aria-hidden="true"
       />
 
       {/* Top-Center Liquid Glass "¿A dónde vas?" Search Bar */}

@@ -1,16 +1,17 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
-  AlertTriangle,
   Bike,
   Bookmark,
-  Car,
-  ChevronRight,
+  Compass,
   LocateFixed,
   MapPin,
   Moon,
+  Route,
+  SlidersHorizontal,
   Sun,
   Trash2,
   User,
+  Users,
   Wallet,
   X,
 } from 'lucide-react';
@@ -22,20 +23,26 @@ import {
   type FuelGpsTrackingStatus,
 } from './VehicleExpensesSection';
 import {
+  PassportPlacesSection,
+  type RodadaGpsStatus,
+} from './PassportPlacesSection';
+import { RodadasSection } from './RodadasSection';
+import { CommunitySection } from './CommunitySection';
+import {
   countUrgentVehicleAlerts,
-  formatCop,
-  formatKm,
-  formatVehicleSummaryTitle,
-  getCurrentYearMonth,
-  isVehicleRegistered,
-  summarizeMonthlyExpenses,
   type VehicleProfileState,
 } from '../utils/vehicleLogic';
+import type {
+  MotoPassportState,
+  PassportPlace,
+} from '../utils/passportLogic';
 
-type ProfileTab = 'general' | 'vehiculo' | 'gastos';
+export type ProfileTab = 'pasaporte' | 'rodadas' | 'garage' | 'comunidad' | 'ajustes';
+type GarageSubTab = 'vehiculo' | 'gastos';
 
 interface ProfileSheetProps {
   open: boolean;
+  initialTab?: ProfileTab;
   onClose: () => void;
   preferences: UserPreferences;
   activeLocation: {
@@ -45,6 +52,8 @@ interface ProfileSheetProps {
     latitude: number;
     longitude: number;
   };
+  liveCoords: { lat: number; lng: number } | null;
+  liveSpeedKmh: number;
   favorites: FavoriteLocation[];
   gpsEnabled: boolean;
   vehicleState: VehicleProfileState;
@@ -53,6 +62,17 @@ interface ProfileSheetProps {
   fuelGpsError: string | null;
   onToggleFuelTracking: () => void;
   onResetFuelAnchor: () => void;
+  passportState: MotoPassportState;
+  onChangePassportState: (next: MotoPassportState) => void;
+  rodadaGpsStatus: RodadaGpsStatus;
+  rodadaGpsError: string | null;
+  onStartRodada: (options?: { title?: string; targetPlaceId?: string | null }) => void;
+  onFinishRodada: (saveToHistory?: boolean) => void;
+  onDeleteRodada: (id: string) => void;
+  onVerifyPlaceGps: (place: PassportPlace) => {
+    checkedIn: boolean;
+    message: string;
+  };
   onUpdatePreferences: (patch: Partial<UserPreferences>) => void;
   onRequestGps: () => void;
   onRevokeGps: () => void;
@@ -64,9 +84,12 @@ interface ProfileSheetProps {
 
 export const ProfileSheet: React.FC<ProfileSheetProps> = ({
   open,
+  initialTab,
   onClose,
   preferences,
   activeLocation,
+  liveCoords,
+  liveSpeedKmh,
   favorites,
   gpsEnabled,
   vehicleState,
@@ -75,6 +98,14 @@ export const ProfileSheet: React.FC<ProfileSheetProps> = ({
   fuelGpsError,
   onToggleFuelTracking,
   onResetFuelAnchor,
+  passportState,
+  onChangePassportState,
+  rodadaGpsStatus,
+  rodadaGpsError,
+  onStartRodada,
+  onFinishRodada,
+  onDeleteRodada,
+  onVerifyPlaceGps,
   onUpdatePreferences,
   onRequestGps,
   onRevokeGps,
@@ -83,21 +114,34 @@ export const ProfileSheet: React.FC<ProfileSheetProps> = ({
   onDeleteFavorite,
   onOpenLocations,
 }) => {
-  const [activeTab, setActiveTab] = useState<ProfileTab>('general');
+  const [activeTab, setActiveTab] = useState<ProfileTab>(initialTab ?? 'pasaporte');
+  const [garageSubTab, setGarageSubTab] = useState<GarageSubTab>('vehiculo');
+
+  useEffect(() => {
+    if (open && initialTab) {
+      setActiveTab(initialTab);
+    }
+  }, [open, initialTab]);
 
   const urgentVehicleAlerts = useMemo(
     () => countUrgentVehicleAlerts(vehicleState),
     [vehicleState]
   );
 
-  const currentMonthSummary = useMemo(
-    () => summarizeMonthlyExpenses(vehicleState.expenses, getCurrentYearMonth()),
-    [vehicleState.expenses]
-  );
-
   if (!open) return null;
 
-  const vehicleRegistered = isVehicleRegistered(vehicleState.vehicle);
+  const isRiding = Boolean(passportState.activeRodada?.active);
+
+  const tabs: Array<{
+    id: Exclude<ProfileTab, 'ajustes'>;
+    label: string;
+    icon: React.ComponentType<{ className?: string }>;
+  }> = [
+    { id: 'pasaporte', label: 'Pasaporte', icon: Compass },
+    { id: 'rodadas', label: 'Rodadas', icon: Route },
+    { id: 'garage', label: 'Mi Garage', icon: Bike },
+    { id: 'comunidad', label: 'Comunidad', icon: Users },
+  ];
 
   return (
     <div
@@ -109,10 +153,10 @@ export const ProfileSheet: React.FC<ProfileSheetProps> = ({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="w-full max-w-lg max-h-[90vh] flex flex-col rounded-t-[28px] sm:rounded-[28px] liquid-glass-sheet overflow-hidden">
+      <div className="w-full max-w-xl max-h-[90vh] flex flex-col rounded-t-[28px] sm:rounded-[28px] liquid-glass-sheet overflow-hidden">
         <div className="w-10 h-1.5 rounded-full bg-slate-900/20 dark:bg-white/25 mx-auto mt-3 sm:hidden" />
 
-        {/* Header with circular profile badge */}
+        {/* Header with circular profile badge, Ajustes toggle & Close */}
         <div className="flex items-center justify-between gap-3 px-5 pt-4 pb-3 border-b border-slate-900/10 dark:border-white/12">
           <div className="flex items-center gap-3 min-w-0">
             <div className="w-11 h-11 rounded-full liquid-glass-blue text-white flex items-center justify-center shrink-0">
@@ -123,148 +167,183 @@ export const ProfileSheet: React.FC<ProfileSheetProps> = ({
                 id="profile-sheet-title"
                 className="text-base font-bold text-slate-900 dark:text-white font-display truncate"
               >
-                Mi perfil · No me lavo app
+                Pasaporte Motero
               </h2>
               <p className="text-xs text-slate-600 dark:text-slate-300/80 truncate">
                 {activeLocation.locality}, {activeLocation.city}
               </p>
             </div>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Cerrar perfil"
-            className="w-10 h-10 flex items-center justify-center rounded-full liquid-glass-chip text-slate-700 dark:text-white/85 shrink-0"
-          >
-            <X className="w-4 h-4" />
-          </button>
-        </div>
-
-        {/* Liquid Glass Segmented Navigation Tabs */}
-        <div className="px-5 pt-3 pb-2 shrink-0">
-          <div
-            role="tablist"
-            aria-label="Secciones del perfil"
-            className="grid grid-cols-3 gap-1 p-1 rounded-full liquid-glass-chip"
-          >
+          <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
-              role="tab"
-              aria-selected={activeTab === 'general'}
-              onClick={() => setActiveTab('general')}
-              className={`min-h-[36px] px-2.5 rounded-full text-xs font-semibold transition-all inline-flex items-center justify-center gap-1.5 ${
-                activeTab === 'general'
-                  ? 'liquid-glass-segment-active text-slate-900 dark:text-white'
-                  : 'text-slate-700 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white'
+              onClick={() =>
+                setActiveTab((prev) => (prev === 'ajustes' ? 'pasaporte' : 'ajustes'))
+              }
+              aria-label="Ajustes de la aplicación"
+              aria-pressed={activeTab === 'ajustes'}
+              title="Ajustes"
+              className={`w-10 h-10 flex items-center justify-center rounded-full shrink-0 transition-all ${
+                activeTab === 'ajustes'
+                  ? 'liquid-glass-blue text-white'
+                  : 'liquid-glass-chip text-slate-700 dark:text-white/85'
               }`}
             >
-              General
+              <SlidersHorizontal className="w-4 h-4" />
             </button>
             <button
               type="button"
-              role="tab"
-              aria-selected={activeTab === 'vehiculo'}
-              onClick={() => setActiveTab('vehiculo')}
-              className={`min-h-[36px] px-2.5 rounded-full text-xs font-semibold transition-all inline-flex items-center justify-center gap-1.5 ${
-                activeTab === 'vehiculo'
-                  ? 'liquid-glass-segment-active text-slate-900 dark:text-white'
-                  : 'text-slate-700 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white'
-              }`}
+              onClick={onClose}
+              aria-label="Cerrar perfil"
+              className="w-10 h-10 flex items-center justify-center rounded-full liquid-glass-chip text-slate-700 dark:text-white/85 shrink-0"
             >
-              <span>Mi vehículo</span>
-              {urgentVehicleAlerts > 0 && (
-                <span
-                  aria-label={`${urgentVehicleAlerts} alertas de vehículo`}
-                  className="min-w-[18px] h-[18px] px-1 rounded-full bg-amber-500 text-white text-[10px] font-bold inline-flex items-center justify-center tabular-nums"
-                >
-                  {urgentVehicleAlerts}
-                </span>
-              )}
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeTab === 'gastos'}
-              onClick={() => setActiveTab('gastos')}
-              className={`min-h-[36px] px-2.5 rounded-full text-xs font-semibold transition-all inline-flex items-center justify-center gap-1.5 ${
-                activeTab === 'gastos'
-                  ? 'liquid-glass-segment-active text-slate-900 dark:text-white'
-                  : 'text-slate-700 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white'
-              }`}
-            >
-              <span>Gastos</span>
-              {vehicleState.fuelTracker.trackingActive && (
-                <span
-                  aria-label="Medición GPS de gasolina activa"
-                  className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"
-                />
-              )}
+              <X className="w-4 h-4" />
             </button>
           </div>
         </div>
 
+        {/* Crisp 4-Column Liquid Glass Segmented Tabs (Zero Clipping on Mobile & Desktop) */}
+        <div className="px-4 sm:px-5 pt-3 pb-2 shrink-0">
+          <div
+            role="tablist"
+            aria-label="Secciones del perfil"
+            className="grid grid-cols-4 gap-1 p-1 rounded-full liquid-glass-chip"
+          >
+            {tabs.map((tab) => {
+              const Icon = tab.icon;
+              const selected = activeTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={selected}
+                  onClick={() => setActiveTab(tab.id)}
+                  className={`min-h-[36px] px-1.5 sm:px-2.5 rounded-full text-[11px] sm:text-xs font-semibold transition-all inline-flex items-center justify-center gap-1 whitespace-nowrap min-w-0 ${
+                    selected
+                      ? 'liquid-glass-segment-active text-slate-900 dark:text-white'
+                      : 'text-slate-700 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white'
+                  }`}
+                >
+                  <Icon className="w-3.5 h-3.5 shrink-0 hidden sm:block" />
+                  <span className="truncate">{tab.label}</span>
+                  {tab.id === 'rodadas' && isRiding && (
+                    <span
+                      aria-label="Rodada GPS en curso"
+                      className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse shrink-0"
+                    />
+                  )}
+                  {tab.id === 'garage' && urgentVehicleAlerts > 0 && (
+                    <span
+                      aria-label={`${urgentVehicleAlerts} alertas de vehículo`}
+                      className="min-w-[16px] h-[16px] px-1 rounded-full bg-amber-500 text-white text-[9px] font-bold inline-flex items-center justify-center tabular-nums shrink-0"
+                    >
+                      {urgentVehicleAlerts}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
         <div className="overflow-y-auto px-5 pb-5 pt-2 space-y-5">
-          {activeTab === 'general' && (
-            <>
-              {/* Quick Vehicle Summary Card */}
-              <div className="rounded-2xl liquid-glass-panel p-4 space-y-3">
+          {activeTab === 'pasaporte' && (
+            <PassportPlacesSection
+              passportState={passportState}
+              vehicleState={vehicleState}
+              liveCoords={liveCoords}
+              fallbackCoords={{
+                lat: activeLocation.latitude,
+                lng: activeLocation.longitude,
+              }}
+              gpsActive={gpsEnabled && Boolean(liveCoords)}
+              rodadaGpsStatus={rodadaGpsStatus}
+              rodadaGpsError={rodadaGpsError}
+              onChangePassport={onChangePassportState}
+              onStartRodada={onStartRodada}
+              onFinishRodada={() => onFinishRodada(true)}
+              onVerifyPlaceGps={onVerifyPlaceGps}
+              onGoToRodadasTab={() => setActiveTab('rodadas')}
+            />
+          )}
+
+          {activeTab === 'rodadas' && (
+            <RodadasSection
+              passportState={passportState}
+              rodadaGpsStatus={rodadaGpsStatus}
+              rodadaGpsError={rodadaGpsError}
+              liveSpeedKmh={liveSpeedKmh}
+              onStartRodada={onStartRodada}
+              onFinishRodada={onFinishRodada}
+              onDeleteRodada={onDeleteRodada}
+            />
+          )}
+
+          {activeTab === 'garage' && (
+            <div className="space-y-4">
+              {/* Sub-switcher inside Mi Garage: Vehículo y Documentos | Gastos y Gasolina */}
+              <div className="grid grid-cols-2 gap-1 p-1 rounded-full liquid-glass-chip">
                 <button
                   type="button"
-                  onClick={() => setActiveTab('vehiculo')}
-                  className="w-full flex items-center justify-between gap-3 text-left group"
+                  onClick={() => setGarageSubTab('vehiculo')}
+                  className={`min-h-[36px] px-3 rounded-full text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-all whitespace-nowrap ${
+                    garageSubTab === 'vehiculo'
+                      ? 'liquid-glass-segment-active text-slate-900 dark:text-white'
+                      : 'text-slate-700 dark:text-slate-300'
+                  }`}
                 >
-                  <div className="flex items-center gap-3 min-w-0">
-                    <div className="w-10 h-10 rounded-full liquid-glass-blue text-white flex items-center justify-center shrink-0">
-                      {vehicleState.vehicle.type === 'carro' ? (
-                        <Car className="w-4 h-4" />
-                      ) : (
-                        <Bike className="w-4 h-4" />
-                      )}
-                    </div>
-                    <div className="min-w-0">
-                      <p className="text-sm font-bold text-slate-900 dark:text-white font-display truncate">
-                        {vehicleRegistered
-                          ? formatVehicleSummaryTitle(vehicleState.vehicle)
-                          : 'Mi moto o carro'}
-                      </p>
-                      <p className="text-xs text-slate-600 dark:text-slate-300/80 truncate tabular-nums">
-                        {vehicleRegistered
-                          ? `${formatKm(vehicleState.odometer.currentKm)} · Gasto mes: ${formatCop(
-                              currentMonthSummary.monthTotalCop
-                            )}`
-                          : 'Registra marca, cilindraje, SOAT, aceite y gastos'}
-                      </p>
-                    </div>
-                  </div>
-                  <ChevronRight className="w-4 h-4 text-slate-500 dark:text-slate-300 shrink-0 group-hover:translate-x-0.5 transition-transform" />
+                  <Bike className="w-3.5 h-3.5" />
+                  Vehículo y SOAT
                 </button>
-
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setActiveTab('vehiculo')}
-                    className="flex-1 min-h-[36px] px-3 rounded-full liquid-glass-chip text-xs font-semibold text-slate-800 dark:text-slate-100 inline-flex items-center justify-center gap-1.5"
-                  >
-                    {urgentVehicleAlerts > 0 ? (
-                      <>
-                        <AlertTriangle className="w-3.5 h-3.5 text-amber-500" />
-                        {urgentVehicleAlerts} pendiente{urgentVehicleAlerts > 1 ? 's' : ''}
-                      </>
-                    ) : (
-                      'Ver SOAT y aceite'
-                    )}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setActiveTab('gastos')}
-                    className="flex-1 min-h-[36px] px-3 rounded-full liquid-glass-chip text-xs font-semibold text-sky-700 dark:text-sky-300 inline-flex items-center justify-center gap-1.5"
-                  >
-                    <Wallet className="w-3.5 h-3.5" />
-                    Gastos del mes
-                  </button>
-                </div>
+                <button
+                  type="button"
+                  onClick={() => setGarageSubTab('gastos')}
+                  className={`min-h-[36px] px-3 rounded-full text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-all whitespace-nowrap ${
+                    garageSubTab === 'gastos'
+                      ? 'liquid-glass-segment-active text-slate-900 dark:text-white'
+                      : 'text-slate-700 dark:text-slate-300'
+                  }`}
+                >
+                  <Wallet className="w-3.5 h-3.5" />
+                  Gastos y gasolina
+                  {vehicleState.fuelTracker.trackingActive && (
+                    <span
+                      aria-label="Medición GPS de gasolina activa"
+                      className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"
+                    />
+                  )}
+                </button>
               </div>
 
+              {garageSubTab === 'vehiculo' ? (
+                <VehicleProfileSection
+                  state={vehicleState}
+                  onChange={onChangeVehicleState}
+                />
+              ) : (
+                <VehicleExpensesSection
+                  state={vehicleState}
+                  onChange={onChangeVehicleState}
+                  fuelGpsStatus={fuelGpsStatus}
+                  fuelGpsError={fuelGpsError}
+                  onToggleFuelTracking={onToggleFuelTracking}
+                  onResetFuelAnchor={onResetFuelAnchor}
+                />
+              )}
+            </div>
+          )}
+
+          {activeTab === 'comunidad' && (
+            <CommunitySection
+              passportState={passportState}
+              vehicleState={vehicleState}
+              onChangePassport={onChangePassportState}
+            />
+          )}
+
+          {activeTab === 'ajustes' && (
+            <>
               {/* Quick Appearance & Units */}
               <div className="rounded-2xl liquid-glass-panel p-4 space-y-3.5">
                 <div className="flex items-center justify-between gap-3">
@@ -420,24 +499,6 @@ export const ProfileSheet: React.FC<ProfileSheetProps> = ({
                 <PWAInstallButton />
               </div>
             </>
-          )}
-
-          {activeTab === 'vehiculo' && (
-            <VehicleProfileSection
-              state={vehicleState}
-              onChange={onChangeVehicleState}
-            />
-          )}
-
-          {activeTab === 'gastos' && (
-            <VehicleExpensesSection
-              state={vehicleState}
-              onChange={onChangeVehicleState}
-              fuelGpsStatus={fuelGpsStatus}
-              fuelGpsError={fuelGpsError}
-              onToggleFuelTracking={onToggleFuelTracking}
-              onResetFuelAnchor={onResetFuelAnchor}
-            />
           )}
         </div>
       </div>
