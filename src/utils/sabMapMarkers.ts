@@ -2,46 +2,73 @@ import L from 'leaflet';
 import type { WeatherStation } from '../types/weather';
 import { classifySabDailyAccumulation, escapeHtml } from './weatherLogic';
 
+const DROPLET_PATH =
+  'M12 2.5C12 2.5 4.75 10.7 4.75 15.25a7.25 7.25 0 0 0 14.5 0C19.25 10.7 12 2.5 12 2.5Z';
+
+function dropletSizeForTier(tier: string): number {
+  switch (tier) {
+    case 'very_high':
+      return 30;
+    case 'high':
+      return 27;
+    case 'moderate':
+      return 24;
+    default:
+      return 21;
+  }
+}
+
 export function createStationLeafletIcon(station: WeatherStation): L.DivIcon {
   const r = station.latestReading;
-  const isIdiger = station.source === 'IDIGER';
+  const isMaint = station.status === 'maintenance' || r.qualityFlag === 'unavailable';
   const sab = classifySabDailyAccumulation(r.accDayMm ?? r.acc24hMm);
-  const isRaining = Boolean(r.isRainingNow);
+  const hasRain =
+    !isMaint &&
+    (Boolean(r.isRainingNow) || (r.accDayMm ?? 0) > 0 || (r.rainfallMmH ?? 0) > 0);
+  const dropletFill = sab.tier === 'low' ? '#38BDF8' : sab.tier === 'none' ? '#38BDF8' : sab.color;
 
-  if (isIdiger) {
-    // Iconic SAB IDIGER triangle marker (△) colored by daily accumulation since 0:00
-    const pulseRing = isRaining
-      ? `<circle cx="12" cy="14" r="10" fill="none" stroke="${sab.color}" stroke-width="2" opacity="0.8"><animate attributeName="r" from="7" to="11.5" dur="1.4s" repeatCount="indefinite"/><animate attributeName="opacity" from="0.9" to="0" dur="1.4s" repeatCount="indefinite"/></circle>`
+  if (hasRain) {
+    const size = dropletSizeForTier(sab.tier);
+    const ripple = r.isRainingNow
+      ? `<svg style="position:absolute;left:50%;transform:translateX(-50%);bottom:${Math.round(
+          -size * 0.25
+        )}px;width:${Math.round(size * 1.85)}px;height:${Math.round(
+          size * 0.78
+        )}px;pointer-events:none;overflow:visible;" viewBox="0 0 40 16" aria-hidden="true">
+          <ellipse cx="20" cy="8" rx="6" ry="2.4" fill="none" stroke="${dropletFill}" stroke-width="2">
+            <animate attributeName="rx" from="6" to="19" dur="1.6s" repeatCount="indefinite"/>
+            <animate attributeName="ry" from="2.4" to="7" dur="1.6s" repeatCount="indefinite"/>
+            <animate attributeName="opacity" from="0.95" to="0" dur="1.6s" repeatCount="indefinite"/>
+          </ellipse>
+        </svg>`
       : '';
-    const html = `<svg xmlns="http://www.w3.org/2000/svg" width="22" height="22" viewBox="0 0 24 24" aria-hidden="true" style="display:block;filter:drop-shadow(0 1px 1.5px rgba(15,23,42,0.45));">
-      ${pulseRing}
-      <polygon points="12,3 21.5,19.5 2.5,19.5" fill="${sab.color}" stroke="${sab.stroke}" stroke-width="1.8" stroke-linejoin="round"/>
-    </svg>`;
+    const html = `<span style="position:relative;display:block;width:${size}px;height:${size}px;">
+      ${ripple}
+      <svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 24 24" aria-hidden="true" style="position:relative;display:block;filter:drop-shadow(0 2px 3px rgba(15,23,42,0.45));">
+        <path d="${DROPLET_PATH}" fill="${dropletFill}" stroke="#FFFFFF" stroke-width="1.6" stroke-linejoin="round"/>
+        <ellipse cx="9.4" cy="14.2" rx="1.6" ry="2.6" fill="#FFFFFF" opacity="0.48" transform="rotate(-20 9.4 14.2)"/>
+      </svg>
+    </span>`;
     return L.divIcon({
-      className: 'nomelavo-sab-triangle-icon',
+      className: 'nomelavo-station-droplet-icon',
       html,
-      iconSize: [22, 22],
-      iconAnchor: [11, 14],
-      tooltipAnchor: [0, -10],
+      iconSize: [size, size],
+      iconAnchor: [size / 2, size],
+      tooltipAnchor: [0, -size + 2],
     });
   }
 
-  // Regional stations (IDEAM, Aerocivil, SIATA) as clean bordered circles
-  const fill =
-    station.status === 'maintenance' || r.rainfallMmH === null
-      ? '#64748B'
-      : sab.tier === 'none'
-        ? '#059669'
-        : sab.color;
-  const html = `<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 18 18" aria-hidden="true" style="display:block;filter:drop-shadow(0 1px 1.5px rgba(15,23,42,0.4));">
-    <circle cx="9" cy="9" r="6.5" fill="${fill}" stroke="#FFFFFF" stroke-width="2"/>
+  // Dry or maintenance station: crisp minimal circle dot
+  const dotFill = isMaint ? '#64748B' : '#9CA3AF';
+  const html = `<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true" style="display:block;filter:drop-shadow(0 1px 2px rgba(15,23,42,0.28));">
+    <circle cx="6" cy="6" r="4" fill="${dotFill}" stroke="#FFFFFF" stroke-width="1.5"/>
   </svg>`;
   return L.divIcon({
     className: 'nomelavo-station-circle-icon',
     html,
-    iconSize: [18, 18],
-    iconAnchor: [9, 9],
-    tooltipAnchor: [0, -8],
+    iconSize: [12, 12],
+    iconAnchor: [6, 6],
+    tooltipAnchor: [0, -7],
   });
 }
 

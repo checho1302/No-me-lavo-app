@@ -2,18 +2,36 @@ import { createRoot } from 'react-dom/client';
 import App from './App.tsx';
 import './index.css';
 
-// Tier 1 Google Maps Platform quota & auth failure listener
-(window as unknown as { gm_authFailure?: () => void }).gm_authFailure = () => {
+function markGoogleMapsUnavailable(): void {
+  (window as unknown as { __gmpQuotaExceeded?: boolean }).__gmpQuotaExceeded = true;
   window.dispatchEvent(new CustomEvent('gmp-quota-exceeded'));
+}
+
+// Clear any stale previous session lock so Google Maps is always attempted first on fresh load
+try {
+  sessionStorage.removeItem('nomelavo_gmp_quota_ts');
+} catch {
+  // ignore storage restrictions
+}
+
+(window as unknown as { gm_authFailure?: () => void }).gm_authFailure = () => {
+  markGoogleMapsUnavailable();
 };
 
+// Catch runtime Google Maps quota/key errors immediately so watermarked error dialogs never block the map
 const origConsoleError = console.error;
 console.error = (...args: unknown[]) => {
-  origConsoleError.apply(console, args);
   const msg = args.map((a) => String(a)).join(' ');
-  if (msg.includes('OverQuotaMapError') || msg.includes('QuotaExceededError')) {
-    window.dispatchEvent(new CustomEvent('gmp-quota-exceeded'));
+  if (
+    msg.includes('OverQuotaMapError') ||
+    msg.includes('QuotaExceededError') ||
+    msg.includes('RefererNotAllowedMapError') ||
+    msg.includes('InvalidKeyMapError')
+  ) {
+    markGoogleMapsUnavailable();
+    return;
   }
+  origConsoleError.apply(console, args);
 };
 
 createRoot(document.getElementById('root')!).render(<App />);

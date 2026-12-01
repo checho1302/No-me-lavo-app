@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { ChevronRight, Search, X } from 'lucide-react';
+import { ChevronRight, Droplet, Search, X } from 'lucide-react';
 import type { WeatherStation } from '../types/weather';
 import { classifySabDailyAccumulation } from '../utils/weatherLogic';
 
@@ -60,116 +60,154 @@ export const StationsListSheet: React.FC<StationsListSheetProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-950/55 backdrop-blur-xs"
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-950/15 dark:bg-black/35 backdrop-blur-[2px] p-0 sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-labelledby="stations-sheet-title"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
     >
-      <div className="w-full max-w-lg max-h-[86vh] flex flex-col rounded-t-3xl sm:rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden">
-        <div className="w-10 h-1.5 rounded-full bg-slate-300 dark:bg-slate-700 mx-auto mt-3 sm:hidden" />
+      <div className="w-full max-w-[440px] max-h-[86vh] flex flex-col rounded-t-[28px] sm:rounded-[28px] liquid-glass-sheet overflow-hidden">
+        <div className="w-10 h-1.5 rounded-full bg-slate-900/20 dark:bg-white/25 mx-auto mt-3 sm:hidden" />
 
-        <div className="flex items-center justify-between gap-3 px-5 pt-4 pb-3 border-b border-slate-100 dark:border-slate-800">
+        <div className="flex items-start justify-between gap-3 px-5 pt-4 pb-3">
           <div>
-            <h2 id="stations-sheet-title" className="text-lg font-bold text-slate-900 dark:text-white font-display">
-              Estaciones de lluvia
+            <h2 id="stations-sheet-title" className="text-lg font-bold text-slate-900 dark:text-white font-display leading-tight">
+              Estaciones
             </h2>
-            <p className="text-xs text-slate-500 dark:text-slate-400">
-              {bogotaCount} estaciones SAB Bogotá · {rainingCount} con lluvia hoy
+            <p className="text-xs text-slate-600 dark:text-slate-300/80 mt-0.5">
+              {bogotaCount} estaciones SAB en Bogotá · {rainingCount} con lluvia hoy
             </p>
           </div>
           <button
             type="button"
             onClick={onClose}
             aria-label="Cerrar estaciones"
-            className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+            className="w-9 h-9 flex items-center justify-center rounded-full liquid-glass-chip text-slate-700 dark:text-white/85 shrink-0"
           >
-            <X className="w-5 h-5" />
+            <X className="w-4 h-4" />
           </button>
         </div>
 
-        <div className="px-5 py-3 border-b border-slate-100 dark:border-slate-800 flex items-center gap-2">
-          <div className="relative flex-1">
-            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+        <div className="px-5 pb-3.5 space-y-2.5">
+          <div className="relative">
+            <Search className="w-4 h-4 text-slate-500 dark:text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               type="text"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Buscar barrio o estación..."
-              className="w-full min-h-[42px] pl-9 pr-3 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:border-sky-500"
+              placeholder="Buscar barrio o estación"
+              className="w-full min-h-[42px] pl-10 pr-3 rounded-full liquid-glass-input text-sm text-slate-900 dark:text-white placeholder:text-slate-500 dark:placeholder:text-slate-400 focus:outline-none"
             />
           </div>
-          <button
-            type="button"
-            onClick={() => setOnlyRaining((v) => !v)}
-            className={`min-h-[42px] px-3 rounded-xl text-xs font-semibold whitespace-nowrap transition-colors ${
-              onlyRaining
-                ? 'bg-[#0F213D] dark:bg-sky-500 text-white'
-                : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
-            }`}
-          >
-            Con lluvia ({rainingCount})
-          </button>
+
+          {/* 2-segment Liquid Glass pill toggle matching reference screenshot */}
+          <div className="grid grid-cols-2 gap-1 p-1 rounded-full liquid-glass-chip">
+            <button
+              type="button"
+              onClick={() => setOnlyRaining(false)}
+              className={`min-h-[34px] rounded-full text-xs font-semibold transition-all ${
+                !onlyRaining
+                  ? 'liquid-glass-segment-active text-slate-900 dark:text-white'
+                  : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+              }`}
+            >
+              Todas ({stations.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setOnlyRaining(true)}
+              className={`min-h-[34px] rounded-full text-xs font-semibold transition-all ${
+                onlyRaining
+                  ? 'liquid-glass-segment-active text-slate-900 dark:text-white'
+                  : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+              }`}
+            >
+              Con lluvia ({rainingCount})
+            </button>
+          </div>
         </div>
 
-        <div className="overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800">
-          {filtered.length === 0 ? (
-            <p className="p-6 text-center text-sm text-slate-500 dark:text-slate-400">
-              No se encontraron estaciones con ese filtro.
-            </p>
-          ) : (
-            filtered.map((st) => {
-              const r = st.latestReading;
-              const isMaint = st.status === 'maintenance' || r.qualityFlag === 'unavailable';
-              const sabScale = classifySabDailyAccumulation(r.accDayMm ?? r.acc24hMm);
-              return (
-                <button
-                  key={st.id}
-                  type="button"
-                  onClick={() => {
-                    onClose();
-                    onSelectStation(st);
-                  }}
-                  className="w-full min-h-[60px] px-5 py-3 flex items-center justify-between gap-3 text-left hover:bg-slate-50 dark:hover:bg-slate-800/60 transition-colors"
-                >
-                  <div className="flex items-center gap-3 min-w-0">
-                    <svg viewBox="0 0 18 18" className="w-4 h-4 shrink-0" aria-hidden="true">
-                      <polygon
-                        points="9,2 16,15 2,15"
-                        fill={isMaint ? '#94A3B8' : sabScale.color}
-                        stroke={isMaint ? '#475569' : sabScale.stroke}
-                        strokeWidth="1.5"
-                      />
-                    </svg>
-                    <div className="min-w-0">
-                      <p className="text-sm font-semibold text-slate-900 dark:text-white truncate">
-                        {st.name}
-                      </p>
-                      <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
-                        {st.locality} · {st.city}
-                        {r.isRainingNow ? ' · Lloviendo ahora' : ''}
-                      </p>
-                    </div>
-                  </div>
+        <div className="overflow-y-auto px-3 pb-4">
+          <div className="rounded-[22px] liquid-glass-panel divide-y divide-slate-900/8 dark:divide-white/10 overflow-hidden">
+            {filtered.length === 0 ? (
+              <p className="p-6 text-center text-sm text-slate-600 dark:text-slate-300/80">
+                No se encontraron estaciones con ese filtro.
+              </p>
+            ) : (
+              filtered.map((st) => {
+                const r = st.latestReading;
+                const isMaint = st.status === 'maintenance' || r.qualityFlag === 'unavailable';
+                const sabScale = classifySabDailyAccumulation(r.accDayMm ?? r.acc24hMm);
+                const hasRain =
+                  !isMaint &&
+                  (Boolean(r.isRainingNow) || (r.accDayMm ?? 0) > 0 || (r.rainfallMmH ?? 0) > 0);
+                const dropColor =
+                  sabScale.tier === 'low' ? '#007AFF' : sabScale.tier === 'none' ? '#0EA5E9' : sabScale.stroke;
 
-                  <div className="flex items-center gap-2 shrink-0">
-                    <div className="text-right">
-                      <p className="text-sm font-bold font-mono tabular-nums text-slate-900 dark:text-white whitespace-nowrap">
-                        {isMaint
-                          ? 'Sin dato'
-                          : r.accDayMm !== null && r.accDayMm !== undefined
-                            ? `${r.accDayMm.toFixed(1)} mm`
-                            : `${(r.rainfallMmH ?? 0).toFixed(1)} mm/h`}
-                      </p>
-                      <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                        {isMaint ? 'Mantenimiento' : sabScale.label}
-                      </p>
+                return (
+                  <button
+                    key={st.id}
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      onSelectStation(st);
+                    }}
+                    className="w-full min-h-[64px] px-3.5 py-3 flex items-center justify-between gap-3 text-left hover:bg-slate-900/5 dark:hover:bg-white/[0.07] transition-colors"
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <span
+                        className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 ${
+                          hasRain
+                            ? 'bg-white/85 dark:bg-white/12 border border-sky-400/35 shadow-xs'
+                            : 'bg-white/60 dark:bg-white/8 border border-slate-900/8 dark:border-white/12'
+                        }`}
+                        aria-hidden="true"
+                      >
+                        {hasRain ? (
+                          <Droplet
+                            className="w-4 h-4"
+                            style={{ color: dropColor, fill: 'rgba(56, 189, 248, 0.25)' }}
+                          />
+                        ) : (
+                          <span
+                            className="w-2.5 h-2.5 rounded-full"
+                            style={{ backgroundColor: isMaint ? '#CBD5E1' : '#8E9EB2' }}
+                          />
+                        )}
+                      </span>
+                      <div className="min-w-0">
+                        <p className="text-[13px] font-bold text-slate-900 dark:text-white leading-snug line-clamp-2">
+                          {st.name}
+                        </p>
+                        <p className="text-[11px] text-slate-600 dark:text-slate-300/80 truncate mt-0.5">
+                          {st.locality} · {st.city}
+                          {r.isRainingNow ? ' · Lloviendo ahora' : ''}
+                        </p>
+                      </div>
                     </div>
-                    <ChevronRight className="w-4 h-4 text-slate-400" />
-                  </div>
-                </button>
-              );
-            })
-          )}
+
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <div className="text-right">
+                        <p className="text-[13px] font-bold font-mono tabular-nums text-slate-900 dark:text-white whitespace-nowrap">
+                          {isMaint
+                            ? 'Sin dato'
+                            : r.accDayMm !== null && r.accDayMm !== undefined
+                              ? `${r.accDayMm.toFixed(1)} mm`
+                              : `${(r.rainfallMmH ?? 0).toFixed(1)} mm/h`}
+                        </p>
+                        <p className="text-[10px] text-slate-600 dark:text-slate-300/80 whitespace-nowrap">
+                          {isMaint ? 'Mantenimiento' : sabScale.label}
+                        </p>
+                      </div>
+                      <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
+                    </div>
+                  </button>
+                );
+              })
+            )}
+          </div>
         </div>
       </div>
     </div>

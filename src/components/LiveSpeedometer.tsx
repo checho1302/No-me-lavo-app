@@ -24,7 +24,7 @@ export const LiveSpeedometer: React.FC<LiveSpeedometerProps> = ({ speedKmh }) =>
     <div
       role="status"
       aria-label={`Velocidad actual: ${safeSpeed} kilómetros por hora`}
-      className="relative w-16 h-16 rounded-full bg-[#1B1F24]/95 border border-white/15 shadow-[0_10px_24px_rgba(0,0,0,0.45)] flex flex-col items-center justify-center select-none pointer-events-auto"
+      className="relative w-16 h-16 rounded-full liquid-glass flex flex-col items-center justify-center select-none pointer-events-auto"
     >
       <svg
         viewBox="0 0 64 64"
@@ -37,10 +37,11 @@ export const LiveSpeedometer: React.FC<LiveSpeedometerProps> = ({ speedKmh }) =>
           cy="32"
           r={radius}
           fill="none"
-          stroke="rgba(255,255,255,0.14)"
+          stroke="currentColor"
           strokeWidth="3.5"
           strokeDasharray={`${arcSpan} ${circumference}`}
           strokeLinecap="round"
+          className="text-slate-900/12 dark:text-white/18"
         />
         {/* Live speed progress arc */}
         {safeSpeed > 0 && (
@@ -58,10 +59,10 @@ export const LiveSpeedometer: React.FC<LiveSpeedometerProps> = ({ speedKmh }) =>
         )}
       </svg>
 
-      <span className="relative text-[22px] font-extrabold font-display tabular-nums leading-none text-white tracking-tight mt-0.5">
+      <span className="relative text-[22px] font-extrabold font-display tabular-nums leading-none text-slate-900 dark:text-white tracking-tight mt-0.5">
         {safeSpeed}
       </span>
-      <span className="relative text-[10px] font-semibold text-slate-300 leading-none mt-0.5">
+      <span className="relative text-[10px] font-semibold text-slate-600 dark:text-slate-300 leading-none mt-0.5">
         km/h
       </span>
     </div>

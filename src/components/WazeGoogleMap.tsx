@@ -7,19 +7,21 @@ import {
 import {
   Bike,
   Car,
+  Check,
   ChevronLeft,
   ChevronRight,
   CloudRain,
   Compass,
   Crosshair,
+  Droplets,
   Footprints,
   Info,
-  Layers,
   List,
   Maximize2,
   Minus,
   Navigation,
   Plus,
+  Radar,
   RefreshCw,
   ShieldCheck,
   TrafficCone,
@@ -41,9 +43,18 @@ import {
   type LatLngPoint,
 } from '../utils/routeWeatherLogic';
 import {
-  DARK_MONOCHROME_CLEAN_STYLES,
-  LIGHT_MONOCHROME_CLEAN_STYLES,
+  getMapDetailLevel,
+  getReferenceMapBackgroundColor,
+  getReferenceMapStyles,
+  getReferenceMapTypeId,
 } from '../utils/cleanMapStyles';
+import {
+  createViewportTransform,
+  drawBogotaLocalitiesCanvas,
+  parseBogotaLocalitiesGeoJson,
+  projectBogotaAreas,
+  type ParsedBogotaAreas,
+} from '../utils/bogotaCanvasOverlay';
 import {
   DestinationSearchBar,
   type RouteDestination,
@@ -112,10 +123,176 @@ const TRAVEL_MODES: Array<{
   { id: 'WALKING', label: 'A pie', icon: Footprints },
 ];
 
+const DROPLET_SVG_PATH =
+  'M12 2.5C12 2.5 4.75 10.7 4.75 15.25a7.25 7.25 0 0 0 14.5 0C19.25 10.7 12 2.5 12 2.5Z';
+
+function getDropletPixelSize(tier: string): number {
+  switch (tier) {
+    case 'very_high':
+      return 30;
+    case 'high':
+      return 27;
+    case 'moderate':
+      return 24;
+    default:
+      return 21;
+  }
+}
+
+/**
+ * Crisp 2D Canvas Google Maps OverlayView rendering Bogotá's hairline internal locality
+ * borders, dotted outer urban boundary (excluding Sumapaz), and collision-checked labels.
+ */
+const BogotaLocalitiesCanvasOverlay: React.FC<{
+  areas: ParsedBogotaAreas | null;
+  theme: 'light' | 'dark';
+  showLabels: boolean;
+}> = ({ areas, theme, showLabels }) => {
+  const map = useMap();
+  const propsRef = useRef({ areas, theme, showLabels });
+  propsRef.current = { areas, theme, showLabels };
+  const redrawRef = useRef<() => void>(() => {});
+
+  useEffect(() => {
+    if (!map) return;
+    const activeMap = map;
+
+    const OVERSCAN_RATIO = 0.5;
+
+    class LocalitiesOverlay extends google.maps.OverlayView {
+      canvas: HTMLCanvasElement;
+      frameId = 0;
+      listeners: google.maps.MapsEventListener[] = [];
+      covered: { x0: number; y0: number; x1: number; y1: number; zoom: number } | null = null;
+
+      constructor() {
+        super();
+        this.canvas = document.createElement('canvas');
+      }
+
+      onAdd() {
+        const s = this.canvas.style;
+        s.position = 'absolute';
+        s.pointerEvents = 'none';
+        s.willChange = 'transform';
+        this.getPanes()?.overlayLayer.appendChild(this.canvas);
+        this.listeners.push(activeMap.addListener('idle', () => this.schedule(true)));
+      }
+
+      onRemove() {
+        cancelAnimationFrame(this.frameId);
+        this.listeners.forEach((l) => l.remove());
+        this.listeners = [];
+        this.canvas.remove();
+      }
+
+      draw() {
+        this.schedule(false);
+      }
+
+      schedule(force: boolean) {
+        if (force) this.covered = null;
+        if (!this.frameId) {
+          this.frameId = requestAnimationFrame(() => {
+            this.frameId = 0;
+            this.renderIfNeeded();
+          });
+        }
+      }
+
+      renderIfNeeded() {
+        const projection = this.getProjection();
+        const bounds = activeMap.getBounds();
+        if (!projection || !bounds) return;
+
+        const zoom = activeMap.getZoom() ?? 12;
+        const ne = projection.fromLatLngToDivPixel(bounds.getNorthEast());
+        const sw = projection.fromLatLngToDivPixel(bounds.getSouthWest());
+        if (!ne || !sw) return;
+
+        const view = { x0: sw.x, y0: ne.y, x1: ne.x, y1: sw.y };
+        const cov = this.covered;
+        if (
+          cov &&
+          cov.zoom === zoom &&
+          view.x0 >= cov.x0 &&
+          view.y0 >= cov.y0 &&
+          view.x1 <= cov.x1 &&
+          view.y1 <= cov.y1
+        ) {
+          return;
+        }
+
+        const vw = view.x1 - view.x0;
+        const vh = view.y1 - view.y0;
+        const padX = Math.round(vw * OVERSCAN_RATIO);
+        const padY = Math.round(vh * OVERSCAN_RATIO);
+        const cw = Math.round(vw + padX * 2);
+        const ch = Math.round(vh + padY * 2);
+        const left = view.x0 - padX;
+        const top = view.y0 - padY;
+        const dpr = Math.min(2, window.devicePixelRatio || 1);
+
+        const targetW = Math.round(cw * dpr);
+        const targetH = Math.round(ch * dpr);
+        if (this.canvas.width !== targetW || this.canvas.height !== targetH) {
+          this.canvas.width = targetW;
+          this.canvas.height = targetH;
+          this.canvas.style.width = `${cw}px`;
+          this.canvas.style.height = `${ch}px`;
+        }
+        this.canvas.style.left = `${left}px`;
+        this.canvas.style.top = `${top}px`;
+
+        const ctx = this.canvas.getContext('2d');
+        if (!ctx) return;
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+        const cur = propsRef.current;
+        const mapCenter = activeMap.getCenter();
+        const centerPx = mapCenter ? projection.fromLatLngToDivPixel(mapCenter) : null;
+        if (!mapCenter || !centerPx) return;
+
+        const transform = createViewportTransform(
+          mapCenter.lat(),
+          mapCenter.lng(),
+          { x: centerPx.x - left, y: centerPx.y - top },
+          zoom
+        );
+
+        drawBogotaLocalitiesCanvas(
+          ctx,
+          cw,
+          ch,
+          transform,
+          cur.areas ? projectBogotaAreas(cur.areas) : null,
+          { theme: cur.theme, zoom, showLabels: cur.showLabels }
+        );
+        this.covered = { x0: left, y0: top, x1: left + cw, y1: top + ch, zoom };
+      }
+    }
+
+    const overlay = new LocalitiesOverlay();
+    overlay.setMap(activeMap);
+    redrawRef.current = () => overlay.schedule(true);
+
+    return () => {
+      overlay.setMap(null);
+      redrawRef.current = () => {};
+    };
+  }, [map]);
+
+  useEffect(() => {
+    redrawRef.current();
+  }, [areas, theme, showLabels]);
+
+  return null;
+};
+
 /**
  * Imperative Google Maps layers & Waze-style follow-me camera controller:
- * TrafficLayer, Bogotá 20 Localidades GeoJSON, live IDIGER 1399BOG Weather Radar GroundOverlay,
- * close-up driver follow camera (zoom 17–17.5 + tilt + heading), and overview fitBounds toggle.
+ * Zoom-adaptive reference monochrome styles, TrafficLayer, live IDIGER 1399BOG Weather Radar
+ * GroundOverlay, close-up driver follow camera, and overview fitBounds toggle.
  */
 const MapOverlaysAndCamera: React.FC<{
   center: { latitude: number; longitude: number; city: string; isGps?: boolean };
@@ -182,15 +359,29 @@ const MapOverlaysAndCamera: React.FC<{
     };
   }, [map, onUserDragMap, onMapHeadingChange]);
 
-  // Apply flat monochrome clean map styles reactively on theme switch (zero terrain texture, zero POIs)
+  // Apply zoom-adaptive reference monochrome styles & terrain/roadmap mapTypeId reactively
   useEffect(() => {
     if (!map) return;
-    map.setOptions({
-      mapTypeId: 'roadmap',
-      styles: theme === 'dark' ? DARK_MONOCHROME_CLEAN_STYLES : LIGHT_MONOCHROME_CLEAN_STYLES,
-      backgroundColor: theme === 'dark' ? '#111419' : '#E8ECEF',
-    });
-  }, [map, theme]);
+    let lastKey = '';
+    const forceRoadmap = Boolean(activeRoute);
+    const applyStyle = () => {
+      const z = map.getZoom() ?? 12;
+      const mapTypeId = getReferenceMapTypeId(theme, z, forceRoadmap);
+      const nextKey = `${theme}:${getMapDetailLevel(z)}:${mapTypeId}`;
+      if (nextKey === lastKey) return;
+      lastKey = nextKey;
+      map.setOptions({
+        mapTypeId,
+        styles: getReferenceMapStyles(theme, z),
+        backgroundColor: getReferenceMapBackgroundColor(theme),
+      });
+    };
+    applyStyle();
+    const zoomListener = map.addListener('zoom_changed', applyStyle);
+    return () => {
+      zoomListener.remove();
+    };
+  }, [map, theme, activeRoute]);
 
   // Live Google Traffic Layer
   useEffect(() => {
@@ -204,27 +395,11 @@ const MapOverlaysAndCamera: React.FC<{
     };
   }, [map, showTraffic]);
 
-  // Bogotá 20 Localidades subtle outline overlay via map.data (hidden during active route navigation)
+  // Keep map.data unused (urban Bogotá localities & dotted outline render via crisp BogotaLocalitiesCanvasOverlay)
   useEffect(() => {
-    if (!map || !bogotaGeoJson) return;
-    if (!dataLoadedRef.current) {
-      try {
-        map.data.addGeoJson(bogotaGeoJson as object);
-        dataLoadedRef.current = true;
-      } catch {
-        // Ignore malformed GeoJSON gracefully
-      }
-    }
-    const visible = !activeRoute;
-    map.data.setStyle({
-      visible,
-      strokeColor: theme === 'dark' ? '#94A3B8' : '#475569',
-      strokeWeight: 0.9,
-      strokeOpacity: theme === 'dark' ? 0.42 : 0.45,
-      fillColor: theme === 'dark' ? '#94A3B8' : '#64748B',
-      fillOpacity: theme === 'dark' ? 0.14 : 0.015,
-      clickable: false,
-    });
+    if (!map || !dataLoadedRef.current) return;
+    map.data.setStyle({ visible: false });
+    void bogotaGeoJson;
   }, [map, bogotaGeoJson, theme, activeRoute]);
 
   // Live IDIGER 1399BOG Radar Reflectivity GroundOverlay
@@ -393,7 +568,7 @@ export const WazeGoogleMap: React.FC<WazeGoogleMapProps> = ({
 }) => {
   const [showTraffic, setShowTraffic] = useState(false);
   const [showRadar, setShowRadar] = useState(true);
-  const [showStations, setShowStations] = useState(false);
+  const [showStations, setShowStations] = useState(true);
   const [radarOpacity, setRadarOpacity] = useState(0.68);
   const [showLegend, setShowLegend] = useState(false);
 
@@ -577,8 +752,13 @@ export const WazeGoogleMap: React.FC<WazeGoogleMapProps> = ({
   }, [activeRoute, isNavigating, activeStepIdx]);
 
   const activeMapStyles = useMemo(
-    () => (theme === 'dark' ? DARK_MONOCHROME_CLEAN_STYLES : LIGHT_MONOCHROME_CLEAN_STYLES),
+    () => getReferenceMapStyles(theme, 12),
     [theme]
+  );
+
+  const parsedBogotaAreas = useMemo(
+    () => parseBogotaLocalitiesGeoJson(bogotaGeoJson),
+    [bogotaGeoJson]
   );
 
   return (
@@ -588,13 +768,13 @@ export const WazeGoogleMap: React.FC<WazeGoogleMapProps> = ({
       region="CO"
       libraries={['places', 'routes']}
     >
-      <div className="fixed inset-0 z-0 overflow-hidden bg-[#E8ECEF] dark:bg-[#111419]">
-        {/* Full-Screen Flat Clean Monochrome Google Map (Zero POIs, Zero Terrain Texture) */}
+      <div className="fixed inset-0 z-0 overflow-hidden bg-[#f3f3f1] dark:bg-[#0a0c10]">
+        {/* Full-Screen Zoom-Adaptive Reference Monochrome Google Map */}
         <GoogleMap
           internalUsageAttributionIds={['gmp_mcp_codeassist_v1_aistudio']}
-          mapTypeId="roadmap"
+          mapTypeId={getReferenceMapTypeId(theme, 12, Boolean(activeRoute))}
           styles={activeMapStyles}
-          backgroundColor={theme === 'dark' ? '#111419' : '#E8ECEF'}
+          backgroundColor={getReferenceMapBackgroundColor(theme)}
           defaultCenter={{ lat: 4.635, lng: -74.085 }}
           defaultZoom={12}
           gestureHandling="greedy"
@@ -602,6 +782,11 @@ export const WazeGoogleMap: React.FC<WazeGoogleMapProps> = ({
           clickableIcons={false}
           className="w-full h-full"
         >
+          <BogotaLocalitiesCanvasOverlay
+            areas={parsedBogotaAreas}
+            theme={theme}
+            showLabels={!activeRoute}
+          />
           <MapOverlaysAndCamera
             center={{
               latitude: center.latitude,
@@ -703,7 +888,7 @@ export const WazeGoogleMap: React.FC<WazeGoogleMapProps> = ({
               zIndex={48}
             >
               <div className="flex flex-col items-center -translate-y-4">
-                <div className="px-2.5 py-1 rounded-xl bg-[#0F213D] text-white text-[11px] font-bold shadow-lg border border-white/20 max-w-[170px] truncate mb-1">
+                <div className="px-3 py-1 rounded-full liquid-glass-blue text-white text-[11px] font-bold max-w-[175px] truncate mb-1">
                   {destination.name}
                 </div>
                 <svg viewBox="0 0 32 40" className="w-8 h-10 drop-shadow-md" aria-hidden="true">
@@ -719,57 +904,90 @@ export const WazeGoogleMap: React.FC<WazeGoogleMapProps> = ({
             </MapPinOverlay>
           )}
 
-          {/* Optional Live IDIGER SAB Bogotá Triangle Stations (hidden by default for clean map) */}
-          {showStations &&
+          {/* Live Radar & Weather Station Pins: pure standalone water droplets wherever rain is detected (zero circle badge), subtle dots for dry stations when Estaciones layer is active */}
+          {(showStations || showRadar) &&
             !isNavigating &&
             stations.map((st) => {
               const r = st.latestReading;
-              const isIdiger = st.source === 'IDIGER';
+              const isMaint = st.status === 'maintenance' || r.qualityFlag === 'unavailable';
               const sab = classifySabDailyAccumulation(r.accDayMm ?? r.acc24hMm);
-              const isRaining = Boolean(r.isRainingNow);
+              const hasRain =
+                !isMaint &&
+                (Boolean(r.isRainingNow) || (r.accDayMm ?? 0) > 0 || (r.rainfallMmH ?? 0) > 0);
+              if (!hasRain && !showStations) return null;
+
+              const isRainingNow = Boolean(r.isRainingNow);
+              const dropletFill =
+                sab.tier === 'low' ? '#38BDF8' : sab.tier === 'none' ? '#38BDF8' : sab.color;
+              const size = getDropletPixelSize(sab.tier);
 
               return (
                 <MapPinOverlay
                   key={st.id}
                   position={{ lat: st.latitude, lng: st.longitude }}
-                  title={`${st.name} · ${(r.accDayMm ?? 0).toFixed(1)} mm hoy`}
-                  zIndex={isRaining ? 35 : 15}
+                  title={`${st.name} · ${(r.accDayMm ?? 0).toFixed(1)} mm hoy${
+                    isRainingNow ? ' · lloviendo ahora' : ''
+                  }`}
+                  zIndex={hasRain ? (isRainingNow ? 40 : 30) : 15}
                   interactive={true}
                   onClick={() => onSelectStation(st)}
                 >
-                  {isIdiger ? (
+                  {hasRain ? (
                     <button
                       type="button"
-                      aria-label={`Estación ${st.name}`}
-                      className="block p-0.5 cursor-pointer hover:scale-125 transition-transform focus:outline-none"
+                      aria-label={`Estación con lluvia ${st.name}`}
+                      className="relative block p-0 bg-transparent border-0 cursor-pointer transition-transform duration-150 hover:scale-125 origin-bottom focus:outline-none"
+                      style={{ width: size, height: size }}
                     >
+                      {isRainingNow && (
+                        <svg
+                          className="absolute left-1/2 -translate-x-1/2 pointer-events-none overflow-visible"
+                          style={{
+                            bottom: -size * 0.25,
+                            width: size * 1.9,
+                            height: size * 0.8,
+                          }}
+                          viewBox="0 0 40 16"
+                          aria-hidden="true"
+                        >
+                          <ellipse
+                            cx="20"
+                            cy="8"
+                            rx="6"
+                            ry="2.4"
+                            fill="none"
+                            stroke={dropletFill}
+                            strokeWidth="2"
+                          >
+                            <animate attributeName="rx" from="6" to="19" dur="1.6s" repeatCount="indefinite" />
+                            <animate attributeName="ry" from="2.4" to="7" dur="1.6s" repeatCount="indefinite" />
+                            <animate attributeName="opacity" from="0.95" to="0" dur="1.6s" repeatCount="indefinite" />
+                          </ellipse>
+                        </svg>
+                      )}
                       <svg
-                        width="20"
-                        height="20"
+                        width={size}
+                        height={size}
                         viewBox="0 0 24 24"
-                        style={{ filter: 'drop-shadow(0 1px 1.5px rgba(15,23,42,0.5))' }}
+                        className="relative block"
+                        style={{ filter: 'drop-shadow(0 1.5px 2.5px rgba(15,23,42,0.45))' }}
                         aria-hidden="true"
                       >
-                        {isRaining && (
-                          <circle
-                            cx="12"
-                            cy="14"
-                            r="10"
-                            fill="none"
-                            stroke={sab.color}
-                            strokeWidth="2.2"
-                            opacity="0.85"
-                          >
-                            <animate attributeName="r" from="7" to="11.5" dur="1.4s" repeatCount="indefinite" />
-                            <animate attributeName="opacity" from="0.9" to="0" dur="1.4s" repeatCount="indefinite" />
-                          </circle>
-                        )}
-                        <polygon
-                          points="12,3 21.5,19.5 2.5,19.5"
-                          fill={sab.color}
-                          stroke={sab.stroke}
-                          strokeWidth="1.8"
+                        <path
+                          d={DROPLET_SVG_PATH}
+                          fill={dropletFill}
+                          stroke="#FFFFFF"
+                          strokeWidth="1.6"
                           strokeLinejoin="round"
+                        />
+                        <ellipse
+                          cx="9.4"
+                          cy="14.2"
+                          rx="1.6"
+                          ry="2.6"
+                          fill="#FFFFFF"
+                          opacity="0.48"
+                          transform="rotate(-20 9.4 14.2)"
                         />
                       </svg>
                     </button>
@@ -777,9 +995,16 @@ export const WazeGoogleMap: React.FC<WazeGoogleMapProps> = ({
                     <button
                       type="button"
                       aria-label={`Estación ${st.name}`}
-                      className="w-3.5 h-3.5 rounded-full border-2 border-white shadow cursor-pointer"
-                      style={{ backgroundColor: sab.tier === 'none' ? '#059669' : sab.color }}
-                    />
+                      className="block p-1 cursor-pointer hover:scale-150 transition-transform focus:outline-none"
+                    >
+                      <span
+                        className="block w-2.5 h-2.5 rounded-full border-[1.5px] border-white/90 shadow-sm"
+                        style={{
+                          backgroundColor: isMaint ? '#64748B' : '#9CA3AF',
+                          opacity: isMaint ? 0.5 : 0.85,
+                        }}
+                      />
+                    </button>
                   )}
                 </MapPinOverlay>
               );
@@ -807,84 +1032,102 @@ export const WazeGoogleMap: React.FC<WazeGoogleMapProps> = ({
           </div>
         )}
 
-        {/* Google Maps / Waze-Style Active Turn-by-Turn Top Banner + "Luego" Next-Turn Pill */}
+        {/* Liquid Glass Active Turn-by-Turn Top Card + "Luego" Next-Turn Sub-Pill */}
         {isNavigating && activeRoute && (
           <div className="fixed top-3 left-3 right-3 sm:left-1/2 sm:-translate-x-1/2 sm:w-[440px] z-30 pointer-events-none pt-safe">
-            {/* Primary Deep Teal Turn Card */}
-            <div className="pointer-events-auto rounded-2xl bg-[#046458] text-white shadow-2xl border border-white/15 px-4 py-3.5">
-              <div className="flex items-center gap-3.5">
-                <div className="flex flex-col items-center justify-center shrink-0 min-w-[46px]">
+            {/* Primary Liquid Glass Turn Card (matching reference Liquid Glass UI) */}
+            <div className="pointer-events-auto rounded-[28px] liquid-glass px-4 py-3.5 text-slate-900 dark:text-white">
+              <div className="flex items-start gap-3">
+                {/* Luminous Emerald Liquid Glass Maneuver Circle */}
+                <div className="w-11 h-11 rounded-full liquid-glass-emerald text-white flex items-center justify-center shrink-0 mt-0.5">
                   <TurnManeuverIcon
                     maneuver={activeStep?.maneuver ?? 'STRAIGHT'}
-                    className="w-9 h-9 text-white"
+                    className="w-6 h-6 text-white"
                   />
-                  <span className="text-[11px] font-extrabold font-mono tabular-nums text-emerald-100 mt-0.5 leading-none">
-                    {activeStep
-                      ? formatDistanceEs(activeStep.distanceMeters)
-                      : formatDistanceEs(activeRoute.distanceMeters)}
-                  </span>
                 </div>
 
                 <div className="min-w-0 flex-1">
-                  <p className="text-xs font-semibold text-emerald-100/90 leading-tight truncate">
-                    {activeStep?.bannerPrefix ?? 'hacia'}
+                  <p className="text-[11px] font-bold tracking-wide uppercase font-mono tabular-nums text-sky-600 dark:text-sky-400 leading-tight">
+                    Paso {Math.min(activeStepIdx + 1, Math.max(1, activeRoute.steps.length))} de{' '}
+                    {Math.max(1, activeRoute.steps.length)} ·{' '}
+                    {activeStep
+                      ? formatDistanceEs(activeStep.distanceMeters)
+                      : formatDistanceEs(activeRoute.distanceMeters)}
                   </p>
-                  <p className="text-[20px] sm:text-[22px] font-extrabold font-display leading-tight tracking-tight truncate mt-0.5">
-                    {activeStep?.primaryRoad ?? destination?.name}
+                  <p className="text-[15px] sm:text-[16px] font-bold font-display leading-snug text-slate-900 dark:text-white line-clamp-2 mt-0.5">
+                    {activeStep?.instruction ||
+                      `${activeStep?.bannerPrefix ?? 'Hacia'} ${activeStep?.primaryRoad ?? destination?.name}`}
                   </p>
-                  {activeStep?.instruction &&
-                    activeStep.instruction.trim().toLowerCase() !==
-                      `${activeStep.bannerPrefix} ${activeStep.primaryRoad}`.trim().toLowerCase() && (
-                      <p className="text-[11px] text-emerald-50/80 line-clamp-1 mt-0.5">
-                        {activeStep.instruction}
-                      </p>
-                    )}
                 </div>
 
-                {activeRoute.steps.length > 1 && (
-                  <div className="flex flex-col gap-1 shrink-0">
-                    <button
-                      type="button"
-                      disabled={activeStepIdx >= activeRoute.steps.length - 1}
-                      onClick={() => {
-                        manualStepPreviewRef.current = true;
-                        setActiveStepIdx((i) => Math.min(activeRoute.steps.length - 1, i + 1));
-                        setCameraMode('follow');
-                      }}
-                      aria-label="Siguiente giro"
-                      title="Siguiente giro"
-                      className="w-8 h-8 rounded-xl bg-white/15 hover:bg-white/25 disabled:opacity-30 flex items-center justify-center"
-                    >
-                      <ChevronRight className="w-4 h-4" />
-                    </button>
-                    <button
-                      type="button"
-                      disabled={activeStepIdx === 0}
-                      onClick={() => {
-                        manualStepPreviewRef.current = activeStepIdx - 1 > 0;
-                        setActiveStepIdx((i) => Math.max(0, i - 1));
-                        setCameraMode('follow');
-                      }}
-                      aria-label="Giro anterior"
-                      title="Giro anterior"
-                      className="w-8 h-8 rounded-xl bg-white/15 hover:bg-white/25 disabled:opacity-30 flex items-center justify-center"
-                    >
-                      <ChevronLeft className="w-4 h-4" />
-                    </button>
-                  </div>
-                )}
+                <button
+                  type="button"
+                  onClick={handleClearRoute}
+                  aria-label="Cerrar navegación"
+                  title="Cerrar navegación"
+                  className="w-8 h-8 rounded-full liquid-glass-chip text-slate-700 dark:text-slate-200 flex items-center justify-center shrink-0"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              {/* Bottom Step Controls & Rain Status Row */}
+              <div className="mt-3 pt-2.5 border-t border-slate-900/8 dark:border-white/10 flex items-center justify-between gap-2">
+                <button
+                  type="button"
+                  disabled={activeStepIdx === 0}
+                  onClick={() => {
+                    manualStepPreviewRef.current = activeStepIdx - 1 > 0;
+                    setActiveStepIdx((i) => Math.max(0, i - 1));
+                    setCameraMode('follow');
+                  }}
+                  aria-label="Giro anterior"
+                  className="h-8 px-3 rounded-full liquid-glass-chip text-xs font-semibold text-slate-800 dark:text-slate-100 disabled:opacity-35 inline-flex items-center gap-1 shrink-0"
+                >
+                  <ChevronLeft className="w-3.5 h-3.5" />
+                  Anterior
+                </button>
+
+                <span
+                  className={`text-[11px] font-semibold truncate text-center ${
+                    activeRoute.weather.isDry
+                      ? 'text-emerald-700 dark:text-emerald-400'
+                      : 'text-amber-700 dark:text-amber-300'
+                  }`}
+                >
+                  {activeRoute.weather.isDry
+                    ? 'Ruta seca · Sin lluvia detectada'
+                    : `${activeRoute.weather.wetPercentage}% en lluvia`}
+                </span>
+
+                <button
+                  type="button"
+                  disabled={activeStepIdx >= activeRoute.steps.length - 1}
+                  onClick={() => {
+                    manualStepPreviewRef.current = true;
+                    setActiveStepIdx((i) => Math.min(activeRoute.steps.length - 1, i + 1));
+                    setCameraMode('follow');
+                  }}
+                  aria-label="Siguiente giro"
+                  className="h-8 px-3 rounded-full liquid-glass-chip text-xs font-semibold text-slate-800 dark:text-slate-100 disabled:opacity-35 inline-flex items-center gap-1 shrink-0"
+                >
+                  Siguiente
+                  <ChevronRight className="w-3.5 h-3.5" />
+                </button>
               </div>
             </div>
 
-            {/* Attached "Luego [arrow]" Next-Turn Sub-Pill hanging below left edge */}
+            {/* Attached "Luego [arrow]" Liquid Glass Next-Turn Sub-Pill */}
             {nextStep && (
-              <div className="pointer-events-auto inline-flex items-center gap-2 ml-3 px-3.5 py-2 rounded-b-2xl bg-[#034C43] text-white shadow-xl border-x border-b border-white/15 max-w-[85%]">
-                <span className="text-xs font-bold text-emerald-100 shrink-0">Luego</span>
+              <div className="pointer-events-auto inline-flex items-center gap-2 ml-4 mt-1.5 px-3.5 py-1.5 rounded-full liquid-glass text-slate-900 dark:text-white max-w-[85%]">
+                <span className="text-[11px] font-bold text-emerald-600 dark:text-emerald-400 shrink-0">
+                  Luego
+                </span>
                 <TurnManeuverIcon
                   maneuver={nextStep.maneuver}
-                  className="w-5 h-5 text-white shrink-0"
+                  className="w-4 h-4 text-slate-800 dark:text-white shrink-0"
                 />
-                <span className="text-xs font-semibold text-white/95 truncate">
+                <span className="text-xs font-semibold text-slate-800 dark:text-slate-100 truncate">
                   {nextStep.primaryRoad}
                 </span>
               </div>
@@ -899,19 +1142,19 @@ export const WazeGoogleMap: React.FC<WazeGoogleMapProps> = ({
           </div>
         )}
 
-        {/* Floating Current Street / Road Pill ("por qué vía va") directly below centered arrow & above dark nav bar */}
+        {/* Floating Current Street / Road Liquid Glass Pill ("por qué vía va") */}
         {isNavigating && activeRoute && !showStepsList && currentRoadLabel && (
           <div className="fixed bottom-[108px] left-1/2 -translate-x-1/2 z-30 pointer-events-none">
-            <div className="px-4 py-2 rounded-full bg-white text-slate-900 text-xs font-extrabold tracking-tight shadow-[0_8px_20px_rgba(15,23,42,0.22)] border border-slate-200/90 max-w-[180px] sm:max-w-[240px] truncate">
+            <div className="px-4 py-2 rounded-full liquid-glass text-slate-900 dark:text-white text-xs font-extrabold tracking-tight max-w-[180px] sm:max-w-[240px] truncate">
               {currentRoadLabel}
             </div>
           </div>
         )}
 
-        {/* Quick Floating "Centrar en mí" Re-Lock Pill when user pans away from active route */}
+        {/* Quick Floating Sapphire Liquid Glass "Centrar en mí" Re-Lock Pill */}
         {activeRoute && cameraMode !== 'follow' && !showStepsList && (
           <div
-            className={`fixed left-3.5 z-20 ${
+            className={`fixed left-3.5 sm:left-4 z-20 ${
               isNavigating ? 'bottom-[178px] sm:bottom-44' : 'bottom-[332px] sm:bottom-72'
             }`}
           >
@@ -922,7 +1165,7 @@ export const WazeGoogleMap: React.FC<WazeGoogleMapProps> = ({
                 setCameraMode('follow');
                 setRecenterNonce((n) => n + 1);
               }}
-              className="min-h-[42px] px-3.5 rounded-full bg-[#0F213D] dark:bg-sky-500 text-white text-xs font-bold shadow-xl inline-flex items-center gap-2 hover:bg-[#17325C] dark:hover:bg-sky-400"
+              className="min-h-[42px] px-4 rounded-full liquid-glass-blue text-white text-xs font-bold inline-flex items-center gap-2"
             >
               <Compass className="w-4 h-4" />
               Centrar en mí
@@ -930,9 +1173,9 @@ export const WazeGoogleMap: React.FC<WazeGoogleMapProps> = ({
           </div>
         )}
 
-        {/* Right Edge Minimal Circular & Capsule Frosted Map Controls */}
+        {/* Right Edge Minimal Circular & Capsule Liquid Glass Map Controls */}
         <div
-          className={`fixed right-3.5 sm:right-4 z-20 flex flex-col gap-2 transition-all ${
+          className={`fixed right-3.5 sm:right-4 z-20 flex flex-col gap-2.5 transition-all ${
             destination
               ? isNavigating
                 ? 'bottom-[142px] sm:bottom-36'
@@ -949,10 +1192,10 @@ export const WazeGoogleMap: React.FC<WazeGoogleMapProps> = ({
               }}
               aria-label={cameraMode === 'overview' ? 'Volver a vista cercana' : 'Ver toda la ruta'}
               title={cameraMode === 'overview' ? 'Vista cercana' : 'Ver ruta completa'}
-              className={`w-10 h-10 rounded-full backdrop-blur-xl border shadow-[0_6px_22px_rgba(15,23,42,0.12)] dark:shadow-[0_8px_24px_rgba(0,0,0,0.45)] flex items-center justify-center transition-colors ${
+              className={`w-11 h-11 rounded-full flex items-center justify-center ${
                 cameraMode === 'overview'
-                  ? 'bg-sky-500 text-white border-sky-400'
-                  : 'bg-white/88 dark:bg-[#1A1E26]/88 text-slate-700 dark:text-slate-200 border-slate-200/80 dark:border-white/12 hover:bg-white dark:hover:bg-[#232833]'
+                  ? 'liquid-glass-blue text-white'
+                  : 'liquid-glass liquid-glass-interactive text-slate-800 dark:text-slate-100'
               }`}
             >
               <Maximize2 className="w-4 h-4" />
@@ -965,21 +1208,21 @@ export const WazeGoogleMap: React.FC<WazeGoogleMapProps> = ({
             aria-pressed={showTraffic}
             aria-label={showTraffic ? 'Ocultar tráfico en vivo' : 'Mostrar tráfico en vivo'}
             title={showTraffic ? 'Tráfico activo' : 'Activar tráfico'}
-            className={`w-10 h-10 rounded-full backdrop-blur-xl border shadow-[0_6px_22px_rgba(15,23,42,0.12)] dark:shadow-[0_8px_24px_rgba(0,0,0,0.45)] flex items-center justify-center transition-colors ${
+            className={`w-11 h-11 rounded-full flex items-center justify-center ${
               showTraffic
-                ? 'bg-sky-500 text-white border-sky-400'
-                : 'bg-white/88 dark:bg-[#1A1E26]/88 text-slate-700 dark:text-slate-200 border-slate-200/80 dark:border-white/12 hover:bg-white dark:hover:bg-[#232833]'
+                ? 'liquid-glass-blue text-white'
+                : 'liquid-glass liquid-glass-interactive text-slate-800 dark:text-slate-100'
             }`}
           >
             <TrafficCone className="w-4 h-4" />
           </button>
 
-          <div className="flex flex-col rounded-full bg-white/88 dark:bg-[#1A1E26]/88 backdrop-blur-xl border border-slate-200/80 dark:border-white/12 shadow-[0_6px_22px_rgba(15,23,42,0.12)] dark:shadow-[0_8px_24px_rgba(0,0,0,0.45)] overflow-hidden">
+          <div className="flex flex-col rounded-full liquid-glass overflow-hidden">
             <button
               type="button"
               onClick={() => setZoomDelta((z) => ({ seq: z.seq + 1, delta: 1 }))}
               aria-label="Acercar mapa"
-              className="w-10 h-10 flex items-center justify-center text-slate-700 dark:text-slate-200 hover:bg-slate-900/5 dark:hover:bg-white/10 border-b border-slate-200/70 dark:border-white/10 transition-colors"
+              className="w-11 h-11 flex items-center justify-center text-slate-800 dark:text-slate-100 hover:bg-slate-900/6 dark:hover:bg-white/12 active:scale-90 border-b border-slate-900/10 dark:border-white/12 transition-all"
             >
               <Plus className="w-4 h-4" />
             </button>
@@ -987,7 +1230,7 @@ export const WazeGoogleMap: React.FC<WazeGoogleMapProps> = ({
               type="button"
               onClick={() => setZoomDelta((z) => ({ seq: z.seq + 1, delta: -1 }))}
               aria-label="Alejar mapa"
-              className="w-10 h-10 flex items-center justify-center text-slate-700 dark:text-slate-200 hover:bg-slate-900/5 dark:hover:bg-white/10 transition-colors"
+              className="w-11 h-11 flex items-center justify-center text-slate-800 dark:text-slate-100 hover:bg-slate-900/6 dark:hover:bg-white/12 active:scale-90 transition-all"
             >
               <Minus className="w-4 h-4" />
             </button>
@@ -1004,21 +1247,21 @@ export const WazeGoogleMap: React.FC<WazeGoogleMapProps> = ({
             }}
             aria-label="Centrar en mi ubicación GPS"
             title={gpsStatus === 'active' ? 'Centrar en mi GPS' : 'Activar mi GPS'}
-            className={`w-10 h-10 rounded-full backdrop-blur-xl border shadow-[0_6px_22px_rgba(15,23,42,0.12)] dark:shadow-[0_8px_24px_rgba(0,0,0,0.45)] flex items-center justify-center transition-colors ${
+            className={`w-11 h-11 rounded-full liquid-glass liquid-glass-interactive flex items-center justify-center ${
               gpsStatus === 'active'
-                ? 'bg-white/88 dark:bg-[#1A1E26]/88 text-sky-600 dark:text-sky-400 border-sky-300/80 dark:border-sky-500/40 hover:bg-white dark:hover:bg-[#232833]'
-                : 'bg-white/88 dark:bg-[#1A1E26]/88 text-slate-700 dark:text-slate-200 border-slate-200/80 dark:border-white/12 hover:bg-white dark:hover:bg-[#232833]'
+                ? 'text-sky-600 dark:text-sky-400'
+                : 'text-slate-800 dark:text-slate-100'
             }`}
           >
-            <Crosshair className={`w-4 h-4 ${gpsStatus === 'locating' ? 'animate-pulse text-sky-500' : ''}`} />
+            <Crosshair className={`w-4 h-4 ${gpsStatus === 'locating' ? 'animate-pulse text-sky-400' : ''}`} />
           </button>
         </div>
 
-        {/* Bottom-Left Compact Frosted "Escala" Pill & Legend Popover */}
+        {/* Bottom-Left Compact Liquid Glass "Escala" Pill & Legend Popover */}
         {!destination && (
           <div className="fixed left-3.5 sm:left-4 bottom-[86px] sm:bottom-9 z-20 flex flex-col items-start gap-2 pb-safe">
             {showLegend && (
-              <div className="w-56 rounded-2xl bg-white/95 dark:bg-[#161A22]/96 backdrop-blur-xl border border-slate-200/85 dark:border-white/12 p-3 shadow-2xl text-xs space-y-2.5">
+              <div className="w-56 rounded-3xl liquid-glass p-3.5 text-xs space-y-2.5">
                 <div className="flex items-center justify-between gap-2">
                   <p className="font-bold text-slate-900 dark:text-white font-display">
                     Lluvia hoy (SAB)
@@ -1027,22 +1270,35 @@ export const WazeGoogleMap: React.FC<WazeGoogleMapProps> = ({
                     type="button"
                     onClick={() => setShowLegend(false)}
                     aria-label="Cerrar leyenda"
-                    className="w-7 h-7 flex items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-white/10"
+                    className="w-7 h-7 flex items-center justify-center rounded-full liquid-glass-chip text-slate-600 dark:text-slate-200"
                   >
                     <X className="w-3.5 h-3.5" />
                   </button>
                 </div>
                 <div className="space-y-1.5">
-                  {SAB_LEGEND_ITEMS.map((item) => (
+                  {SAB_LEGEND_ITEMS.map((item, idx) => (
                     <div key={item.label} className="flex items-center gap-2 text-slate-700 dark:text-slate-200">
-                      <svg viewBox="0 0 14 14" className="w-3.5 h-3.5 shrink-0" aria-hidden="true">
-                        <polygon points="7,1 13,12 1,12" fill={item.color} stroke={item.stroke} strokeWidth="1.2" />
-                      </svg>
+                      {idx === 0 ? (
+                        <span
+                          className="w-3 h-3 rounded-full border border-white dark:border-slate-800 shrink-0 shadow-xs"
+                          style={{ backgroundColor: '#8E9EB2' }}
+                          aria-hidden="true"
+                        />
+                      ) : (
+                        <svg viewBox="0 0 16 16" className="w-3.5 h-3.5 shrink-0" aria-hidden="true">
+                          <path
+                            d="M8 1.5 C8 1.5 3.5 7 3.5 10 A4.5 4.5 0 0 0 12.5 10 C12.5 7 8 1.5 8 1.5 Z"
+                            fill={idx === 1 ? '#60A5FA' : item.color}
+                            stroke={idx === 1 ? '#2563EB' : item.stroke}
+                            strokeWidth="1.1"
+                          />
+                        </svg>
+                      )}
                       <span className="text-[11px] leading-tight">{item.label}</span>
                     </div>
                   ))}
                 </div>
-                <div className="pt-2 border-t border-slate-200/80 dark:border-white/10 space-y-1">
+                <div className="pt-2 border-t border-slate-900/10 dark:border-white/12 space-y-1">
                   <p className="text-[11px] font-medium text-slate-600 dark:text-slate-300">
                     Radar IDIGER + Tráfico vivo
                   </p>
@@ -1062,103 +1318,180 @@ export const WazeGoogleMap: React.FC<WazeGoogleMapProps> = ({
               onClick={() => setShowLegend((v) => !v)}
               aria-expanded={showLegend}
               aria-label="Ver escala de colores de lluvia"
-              className="h-10 px-3.5 rounded-full bg-white/88 dark:bg-[#171B22]/88 backdrop-blur-xl border border-slate-200/80 dark:border-white/12 shadow-[0_6px_22px_rgba(15,23,42,0.12)] dark:shadow-[0_8px_24px_rgba(0,0,0,0.45)] inline-flex items-center gap-2 text-xs font-semibold text-slate-800 dark:text-slate-100 hover:bg-white dark:hover:bg-[#1F242E] transition-colors"
+              className="h-10 px-4 rounded-full liquid-glass liquid-glass-interactive inline-flex items-center gap-2 text-xs font-semibold text-slate-800 dark:text-slate-100"
             >
-              <Info className="w-4 h-4 text-sky-500 shrink-0" />
+              <Info className="w-4 h-4 text-sky-500 dark:text-sky-400 shrink-0" />
               <span>Escala</span>
             </button>
           </div>
         )}
 
-        {/* Compact Radar & Map Layers Bar (when toggled from Bottom Dock -> Radar) */}
+        {/* Liquid Glass "Capas del mapa" Floating Card (when toggled from Bottom Dock -> Radar) */}
         {radarBarOpen && !destination && (
-          <div className="fixed bottom-[84px] sm:bottom-24 left-1/2 -translate-x-1/2 z-20 w-[calc(100%-24px)] max-w-md rounded-2xl bg-white/95 dark:bg-[#161A22]/95 backdrop-blur-xl border border-slate-200/85 dark:border-white/12 shadow-2xl p-3 space-y-2.5">
+          <div className="fixed bottom-[86px] sm:bottom-[92px] left-1/2 -translate-x-1/2 z-20 w-[calc(100%-24px)] max-w-[390px] rounded-[28px] liquid-glass-sheet p-4 space-y-3.5">
             <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2 min-w-0">
-                <Layers className="w-4 h-4 text-sky-500 shrink-0" />
-                <span className="text-xs font-bold text-slate-900 dark:text-white truncate">
-                  Capas en vivo · Tráfico y Radar IDIGER
-                </span>
-              </div>
-              <div className="flex items-center gap-1">
+              <h3 className="text-[15px] font-bold text-slate-900 dark:text-white font-display tracking-tight">
+                Capas del mapa
+              </h3>
+              <div className="flex items-center gap-1.5">
                 <button
                   type="button"
                   onClick={onRefreshRadar}
                   aria-label="Actualizar radar"
-                  className="w-8 h-8 rounded-lg flex items-center justify-center text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/10"
+                  className="w-8 h-8 rounded-full liquid-glass-chip flex items-center justify-center text-slate-700 dark:text-slate-200"
                 >
                   <RefreshCw className="w-3.5 h-3.5" />
                 </button>
                 <button
                   type="button"
                   onClick={onCloseRadarBar}
-                  aria-label="Cerrar controles de radar"
-                  className="w-8 h-8 rounded-lg flex items-center justify-center text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+                  aria-label="Cerrar capas del mapa"
+                  className="w-8 h-8 rounded-full liquid-glass-chip flex items-center justify-center text-slate-700 dark:text-slate-200"
                 >
                   <X className="w-4 h-4" />
                 </button>
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={() => setShowTraffic((v) => !v)}
-                className={`min-h-[36px] px-3 rounded-xl text-xs font-semibold transition-colors ${
-                  showTraffic
-                    ? 'bg-[#0F213D] dark:bg-sky-500 text-white'
-                    : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
-                }`}
-              >
-                Tráfico: {showTraffic ? 'Sí' : 'No'}
-              </button>
+            <div className="grid grid-cols-2 gap-2.5">
+              {/* Radar Tile */}
               <button
                 type="button"
                 onClick={() => setShowRadar((v) => !v)}
-                className={`min-h-[36px] px-3 rounded-xl text-xs font-semibold transition-colors ${
-                  showRadar
-                    ? 'bg-[#0F213D] dark:bg-sky-500 text-white'
-                    : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
+                aria-pressed={showRadar}
+                className={`relative flex items-center gap-2.5 p-2.5 rounded-[18px] text-left ${
+                  showRadar ? 'liquid-glass-tile-active' : 'liquid-glass-tile'
                 }`}
               >
-                Radar: {showRadar ? 'Sí' : 'No'}
+                <span
+                  className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 ${
+                    showRadar
+                      ? 'liquid-glass-blue text-white'
+                      : 'bg-white/85 dark:bg-white/12 text-slate-700 dark:text-slate-200 shadow-xs'
+                  }`}
+                >
+                  <Radar className="w-4 h-4" />
+                </span>
+                <div className="min-w-0 pr-3">
+                  <p
+                    className={`text-xs font-bold leading-tight truncate ${
+                      showRadar
+                        ? 'text-[#007AFF] dark:text-[#60B8FF]'
+                        : 'text-slate-900 dark:text-white'
+                    }`}
+                  >
+                    Radar
+                  </p>
+                  <p className="text-[10px] text-slate-600 dark:text-slate-300/80 truncate mt-0.5">
+                    IDIGER en vivo
+                  </p>
+                </div>
+                {showRadar && (
+                  <Check className="w-3.5 h-3.5 text-[#007AFF] dark:text-[#60B8FF] absolute top-2.5 right-2.5" />
+                )}
               </button>
+
+              {/* Estaciones Tile */}
               <button
                 type="button"
                 onClick={() => setShowStations((v) => !v)}
-                className={`min-h-[36px] px-3 rounded-xl text-xs font-semibold transition-colors ${
-                  showStations
-                    ? 'bg-[#0F213D] dark:bg-sky-500 text-white'
-                    : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
+                aria-pressed={showStations}
+                className={`relative flex items-center gap-2.5 p-2.5 rounded-[18px] text-left ${
+                  showStations ? 'liquid-glass-tile-active' : 'liquid-glass-tile'
                 }`}
               >
-                Estaciones: {showStations ? 'Sí' : 'No'}
+                <span
+                  className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 ${
+                    showStations
+                      ? 'liquid-glass-blue text-white'
+                      : 'bg-white/85 dark:bg-white/12 text-slate-700 dark:text-slate-200 shadow-xs'
+                  }`}
+                >
+                  <Droplets className="w-4 h-4" />
+                </span>
+                <div className="min-w-0 pr-3">
+                  <p
+                    className={`text-xs font-bold leading-tight truncate ${
+                      showStations
+                        ? 'text-[#007AFF] dark:text-[#60B8FF]'
+                        : 'text-slate-900 dark:text-white'
+                    }`}
+                  >
+                    Estaciones
+                  </p>
+                  <p className="text-[10px] text-slate-600 dark:text-slate-300/80 truncate mt-0.5">
+                    Gotas por estación
+                  </p>
+                </div>
+                {showStations && (
+                  <Check className="w-3.5 h-3.5 text-[#007AFF] dark:text-[#60B8FF] absolute top-2.5 right-2.5" />
+                )}
               </button>
-              <label className="ml-auto flex items-center gap-2 text-[11px] text-slate-600 dark:text-slate-300">
-                <span>Radar</span>
-                <input
-                  type="range"
-                  min={0.25}
-                  max={0.95}
-                  step={0.05}
-                  value={radarOpacity}
-                  onChange={(e) => setRadarOpacity(Number(e.target.value))}
-                  className="w-16 accent-sky-600"
-                />
-              </label>
+
+              {/* Tráfico Tile */}
+              <button
+                type="button"
+                onClick={() => setShowTraffic((v) => !v)}
+                aria-pressed={showTraffic}
+                className={`relative flex items-center gap-2.5 p-2.5 rounded-[18px] text-left ${
+                  showTraffic ? 'liquid-glass-tile-active' : 'liquid-glass-tile'
+                }`}
+              >
+                <span
+                  className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 ${
+                    showTraffic
+                      ? 'liquid-glass-blue text-white'
+                      : 'bg-white/85 dark:bg-white/12 text-slate-700 dark:text-slate-200 shadow-xs'
+                  }`}
+                >
+                  <TrafficCone className="w-4 h-4" />
+                </span>
+                <div className="min-w-0 pr-3">
+                  <p
+                    className={`text-xs font-bold leading-tight truncate ${
+                      showTraffic
+                        ? 'text-[#007AFF] dark:text-[#60B8FF]'
+                        : 'text-slate-900 dark:text-white'
+                    }`}
+                  >
+                    Tráfico
+                  </p>
+                  <p className="text-[10px] text-slate-600 dark:text-slate-300/80 truncate mt-0.5">
+                    Google en vivo
+                  </p>
+                </div>
+                {showTraffic && (
+                  <Check className="w-3.5 h-3.5 text-[#007AFF] dark:text-[#60B8FF] absolute top-2.5 right-2.5" />
+                )}
+              </button>
             </div>
+
+            <label className="flex items-center gap-3 pt-1">
+              <span className="text-xs font-medium text-slate-700 dark:text-slate-200 whitespace-nowrap">
+                Opacidad del radar
+              </span>
+              <input
+                type="range"
+                min={0.25}
+                max={0.95}
+                step={0.05}
+                value={radarOpacity}
+                onChange={(e) => setRadarOpacity(Number(e.target.value))}
+                className="flex-1 h-1.5 accent-[#007AFF] dark:accent-[#38A8FF] cursor-pointer"
+              />
+            </label>
           </div>
         )}
 
         {/* Expandable Turn-by-Turn Directions Drawer (All Steps & Roads along Route) */}
         {showStepsList && activeRoute && (
-          <div className="fixed inset-x-3 bottom-3 sm:left-1/2 sm:-translate-x-1/2 sm:w-[440px] z-40 max-h-[70vh] flex flex-col rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-2xl overflow-hidden pb-safe">
-            <div className="flex items-center justify-between gap-2 px-4 py-3.5 border-b border-slate-200 dark:border-slate-800 bg-[#046458] text-white">
+          <div className="fixed inset-x-3 bottom-4 sm:left-1/2 sm:-translate-x-1/2 sm:w-[440px] z-40 max-h-[70vh] flex flex-col rounded-[28px] liquid-glass-sheet overflow-hidden pb-safe">
+            <div className="flex items-center justify-between gap-2 px-4 py-3.5 border-b border-slate-900/10 dark:border-white/12 text-slate-900 dark:text-white">
               <div className="min-w-0">
-                <p className="text-[11px] font-semibold text-emerald-100 uppercase tracking-wider">
+                <p className="text-[11px] font-bold text-sky-600 dark:text-sky-400 uppercase tracking-wider">
                   Vía {activeRoute.description} · {activeRoute.steps.length} giros
                 </p>
-                <p className="text-sm font-extrabold font-display truncate">
+                <p className="text-sm font-extrabold font-display truncate mt-0.5">
                   {formatDurationEs(
                     isNavigating && navMetrics
                       ? navMetrics.remainingDurationMillis
@@ -1177,12 +1510,12 @@ export const WazeGoogleMap: React.FC<WazeGoogleMapProps> = ({
                 type="button"
                 onClick={() => setShowStepsList(false)}
                 aria-label="Cerrar lista de giros"
-                className="w-9 h-9 rounded-full bg-white/15 hover:bg-white/25 flex items-center justify-center shrink-0"
+                className="w-9 h-9 rounded-full liquid-glass-chip text-slate-700 dark:text-slate-100 flex items-center justify-center shrink-0"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <div className="overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800">
+            <div className="overflow-y-auto divide-y divide-slate-900/8 dark:divide-white/10">
               {activeRoute.steps.map((st, idx) => {
                 const isCurrent = isNavigating && idx === activeStepIdx;
                 return (
@@ -1198,15 +1531,15 @@ export const WazeGoogleMap: React.FC<WazeGoogleMapProps> = ({
                     }}
                     className={`w-full px-4 py-3 flex items-center gap-3 text-left transition-colors ${
                       isCurrent
-                        ? 'bg-emerald-50 dark:bg-emerald-950/40'
-                        : 'hover:bg-slate-50 dark:hover:bg-slate-800/60'
+                        ? 'bg-emerald-500/12 dark:bg-emerald-500/18'
+                        : 'hover:bg-slate-900/5 dark:hover:bg-white/[0.07]'
                     }`}
                   >
                     <div
-                      className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
+                      className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 ${
                         isCurrent
-                          ? 'bg-[#046458] text-white'
-                          : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200'
+                          ? 'liquid-glass-emerald text-white'
+                          : 'liquid-glass-chip text-slate-700 dark:text-slate-200'
                       }`}
                     >
                       <TurnManeuverIcon maneuver={st.maneuver} className="w-5 h-5" />
@@ -1215,7 +1548,7 @@ export const WazeGoogleMap: React.FC<WazeGoogleMapProps> = ({
                       <p className="text-xs font-bold text-slate-900 dark:text-white leading-snug">
                         {st.instruction}
                       </p>
-                      <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 truncate">
+                      <p className="text-[11px] text-slate-600 dark:text-slate-300/80 mt-0.5 truncate">
                         Vía: {st.currentRoad} · {formatDistanceEs(st.distanceMeters)}
                       </p>
                     </div>
@@ -1226,79 +1559,79 @@ export const WazeGoogleMap: React.FC<WazeGoogleMapProps> = ({
           </div>
         )}
 
-        {/* Waze / Google Maps-Style Bottom Route Summary & Dark Navigation ETA Bar */}
+        {/* Liquid Glass Bottom Route Summary & Active Navigation ETA Capsule */}
         {destination && !showStepsList && (
           <div
-            className={`fixed bottom-3 left-3 right-3 sm:left-1/2 sm:-translate-x-1/2 sm:w-[440px] z-30 rounded-3xl shadow-2xl pb-safe ${
+            className={`fixed bottom-4 left-3 right-3 sm:left-1/2 sm:-translate-x-1/2 sm:w-[440px] z-30 rounded-[28px] liquid-glass pb-safe ${
               isNavigating && activeRoute && navMetrics
-                ? 'bg-[#11151B] text-white border border-white/10 px-4 py-3.5'
-                : 'bg-white/97 dark:bg-slate-900/97 backdrop-blur-md border border-slate-200 dark:border-slate-700 p-4 space-y-3'
+                ? 'px-4 py-3 text-slate-900 dark:text-white'
+                : 'p-4 space-y-3'
             }`}
           >
             {isNavigating && activeRoute && navMetrics ? (
-              /* Sleek Dark Bottom ETA & Arrival Time Bar (matches reference screenshot) */
+              /* Liquid Glass Bottom ETA & Coral-Red "Finalizar" Bar (matching reference screenshot) */
               <div className="flex items-center justify-between gap-3">
-                <div className="flex items-center gap-2 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => setShowStepsList(true)}
-                    aria-label="Ver lista de giros"
-                    title="Ver todos los giros"
-                    className="w-11 h-11 rounded-full bg-white/10 hover:bg-white/20 text-white flex items-center justify-center transition-colors"
-                  >
-                    <List className="w-5 h-5" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setTrafficRefreshNonce((n) => n + 1)}
-                    aria-label="Actualizar tráfico en vivo"
-                    title="Actualizar tráfico en vivo"
-                    className="w-9 h-9 rounded-full bg-white/8 hover:bg-white/15 text-slate-300 flex items-center justify-center transition-colors"
-                  >
-                    <RefreshCw className={`w-4 h-4 ${routeLoading ? 'animate-spin' : ''}`} />
-                  </button>
-                </div>
-
-                <div className="min-w-0 flex-1 text-center">
-                  <div className="inline-flex items-center justify-center gap-1.5">
+                <div className="min-w-0 flex-1 pl-1">
+                  <div className="inline-flex items-center gap-1.5">
                     <p
                       className={`text-2xl font-extrabold font-display tabular-nums leading-none ${
                         activeRoute.traffic.severity === 'heavy'
-                          ? 'text-amber-400'
+                          ? 'text-amber-500 dark:text-amber-400'
                           : activeRoute.traffic.severity === 'moderate'
-                            ? 'text-amber-300'
-                            : 'text-emerald-400'
+                            ? 'text-amber-500 dark:text-amber-300'
+                            : 'text-slate-900 dark:text-white'
                       }`}
                     >
                       {formatDurationEs(navMetrics.remainingDurationMillis)}
                     </p>
                     {activeRoute.weather.isDry && (
                       <ShieldCheck
-                        className="w-4 h-4 text-emerald-400 shrink-0"
+                        className="w-4 h-4 text-emerald-500 dark:text-emerald-400 shrink-0"
                         aria-label="Ruta sin lluvia"
                       />
                     )}
                   </div>
-                  <p className="text-xs font-semibold text-slate-300 tabular-nums mt-1 truncate">
+                  <p className="text-xs font-medium text-slate-600 dark:text-slate-300 tabular-nums mt-1 truncate">
                     {formatDistanceEs(navMetrics.remainingDistanceMeters)} ·{' '}
                     {formatArrivalTimeEs(navMetrics.remainingDurationMillis, nowMs)}
+                    {activeRoute.traffic.shortLabel ? ` · ${activeRoute.traffic.shortLabel}` : ''}
                   </p>
                 </div>
 
-                <button
-                  type="button"
-                  onClick={handleClearRoute}
-                  className="min-h-[44px] px-5 rounded-full bg-[#E53935] hover:bg-[#D32F2F] text-white text-sm font-bold shadow-lg shrink-0 transition-colors"
-                >
-                  Salir
-                </button>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setShowStepsList(true)}
+                    aria-label="Ver lista de giros"
+                    title="Ver todos los giros"
+                    className="w-10 h-10 rounded-full liquid-glass-chip text-slate-800 dark:text-white flex items-center justify-center"
+                  >
+                    <List className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setTrafficRefreshNonce((n) => n + 1)}
+                    aria-label="Actualizar tráfico en vivo"
+                    title="Actualizar tráfico en vivo"
+                    className="w-10 h-10 rounded-full liquid-glass-chip text-slate-700 dark:text-slate-200 flex items-center justify-center"
+                  >
+                    <RefreshCw className={`w-4 h-4 ${routeLoading ? 'animate-spin' : ''}`} />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleClearRoute}
+                    className="min-h-[44px] px-5 rounded-full liquid-glass-red text-white text-sm font-bold shrink-0"
+                  >
+                    Finalizar
+                  </button>
+                </div>
               </div>
             ) : (
               /* Route preview & rain-avoidance selector */
               <>
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
-                    <div className="flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400">
+                    <div className="flex items-center gap-1.5 text-xs text-slate-600 dark:text-slate-300">
                       <span
                         className={`w-2 h-2 rounded-full shrink-0 ${
                           gpsStatus === 'active'
@@ -1319,7 +1652,7 @@ export const WazeGoogleMap: React.FC<WazeGoogleMapProps> = ({
                         <button
                           type="button"
                           onClick={onRequestGps}
-                          className="ml-1 text-[11px] font-bold text-violet-700 dark:text-violet-400 underline shrink-0"
+                          className="ml-1 text-[11px] font-bold text-sky-600 dark:text-sky-400 underline shrink-0"
                         >
                           Usar mi GPS
                         </button>
@@ -1333,15 +1666,15 @@ export const WazeGoogleMap: React.FC<WazeGoogleMapProps> = ({
                     type="button"
                     onClick={handleClearRoute}
                     aria-label="Cerrar ruta"
-                    className="w-9 h-9 rounded-full flex items-center justify-center text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0"
+                    className="w-9 h-9 rounded-full liquid-glass-chip flex items-center justify-center text-slate-600 dark:text-slate-200 shrink-0"
                   >
-                    <X className="w-5 h-5" />
+                    <X className="w-4 h-4" />
                   </button>
                 </div>
 
                 {/* Mode selector + Evitar lluvia toggle */}
                 <div className="flex items-center justify-between gap-2">
-                  <div className="inline-flex rounded-xl bg-slate-100 dark:bg-slate-800 p-1 gap-0.5">
+                  <div className="inline-flex rounded-full liquid-glass-chip p-1 gap-0.5">
                     {TRAVEL_MODES.map((m) => {
                       const Icon = m.icon;
                       const active = travelMode === m.id;
@@ -1351,10 +1684,10 @@ export const WazeGoogleMap: React.FC<WazeGoogleMapProps> = ({
                           type="button"
                           onClick={() => setTravelMode(m.id)}
                           aria-label={m.label}
-                          className={`min-h-[36px] px-2.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1 transition-colors ${
+                          className={`min-h-[34px] px-2.5 rounded-full text-xs font-semibold inline-flex items-center gap-1 transition-all ${
                             active
-                              ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-xs'
-                              : 'text-slate-600 dark:text-slate-300'
+                              ? 'liquid-glass-blue text-white'
+                              : 'text-slate-700 dark:text-slate-200 hover:bg-white/10'
                           }`}
                         >
                           <Icon className="w-3.5 h-3.5" />
@@ -1368,10 +1701,10 @@ export const WazeGoogleMap: React.FC<WazeGoogleMapProps> = ({
                     type="button"
                     onClick={() => setAvoidRain((v) => !v)}
                     aria-pressed={avoidRain}
-                    className={`min-h-[38px] px-3 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap ${
+                    className={`min-h-[38px] px-3.5 rounded-full text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap ${
                       avoidRain
-                        ? 'bg-emerald-600 text-white shadow-xs'
-                        : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
+                        ? 'liquid-glass-emerald text-white'
+                        : 'liquid-glass-chip text-slate-700 dark:text-slate-200'
                     }`}
                   >
                     <ShieldCheck className="w-3.5 h-3.5" />
@@ -1497,14 +1830,14 @@ export const WazeGoogleMap: React.FC<WazeGoogleMapProps> = ({
                         </p>
                       </div>
 
-                      <div className="flex items-center gap-1.5 shrink-0">
+                      <div className="flex items-center gap-2 shrink-0">
                         {activeRoute.steps.length > 0 && (
                           <button
                             type="button"
                             onClick={() => setShowStepsList(true)}
                             aria-label="Ver giros de la ruta"
                             title="Ver todos los giros"
-                            className="w-11 h-11 rounded-2xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 flex items-center justify-center"
+                            className="w-11 h-11 rounded-full liquid-glass-chip text-slate-700 dark:text-slate-100 flex items-center justify-center"
                           >
                             <List className="w-4 h-4" />
                           </button>
@@ -1518,7 +1851,7 @@ export const WazeGoogleMap: React.FC<WazeGoogleMapProps> = ({
                             setIsNavigating(true);
                             setRecenterNonce((n) => n + 1);
                           }}
-                          className="min-h-[46px] px-4 rounded-2xl bg-[#046458] hover:bg-[#035248] text-white text-sm font-bold inline-flex items-center gap-1.5 shadow-lg"
+                          className="min-h-[44px] px-5 rounded-full liquid-glass-emerald text-white text-sm font-bold inline-flex items-center gap-1.5"
                         >
                           <Navigation className="w-4 h-4" />
                           Iniciar

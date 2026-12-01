@@ -481,24 +481,8 @@ export const WazeRouteController: React.FC<WazeRouteControllerProps> = ({
     const routes = computedRoutesRef.current;
     if (routes.length === 0) return;
 
-    // 1. Highlight active rain zones with soft blue translucent hazard rings
-    const rainZones = extractRainZones(stations);
-    for (const z of rainZones) {
-      if (z.severity !== 'active' && z.severity !== 'moderate') continue;
-      const circle = new google.maps.Circle({
-        map,
-        center: { lat: z.lat, lng: z.lng },
-        radius: z.radiusKm * 1000,
-        strokeColor: z.isRainingNow ? '#0284C7' : '#0EA5E9',
-        strokeOpacity: 0.45,
-        strokeWeight: 1.5,
-        fillColor: '#38BDF8',
-        fillOpacity: z.isRainingNow ? 0.16 : 0.08,
-        clickable: false,
-        zIndex: 10,
-      });
-      rainCirclesRef.current.push(circle);
-    }
+    // 1. Rain zones are marked with standalone water droplets in WazeGoogleMap (no rain circles)
+    void extractRainZones;
 
     // 2. Draw non-selected alternative routes underneath in subtle neutral slate
     for (const rt of routes) {

@@ -94,23 +94,26 @@ export const StationDetailSheet: React.FC<StationDetailSheetProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end lg:items-center justify-center bg-slate-950/60 backdrop-blur-xs"
+      className="fixed inset-0 z-50 flex items-end lg:items-center justify-center bg-slate-950/15 dark:bg-black/35 backdrop-blur-[2px] p-0 lg:p-4"
       role="dialog"
       aria-modal="true"
       aria-labelledby="station-sheet-title"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
     >
-      <div className="w-full max-w-xl max-h-[90vh] flex flex-col rounded-t-3xl lg:rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden">
-        <div className="w-10 h-1.5 rounded-full bg-slate-300 dark:bg-slate-700 mx-auto mt-3 lg:hidden" />
+      <div className="w-full max-w-xl max-h-[90vh] flex flex-col rounded-t-[28px] lg:rounded-[28px] liquid-glass-sheet overflow-hidden">
+        <div className="w-10 h-1.5 rounded-full bg-slate-900/20 dark:bg-white/25 mx-auto mt-3 lg:hidden" />
 
-        <div className="flex items-start justify-between gap-4 px-5 pt-4 pb-4 border-b border-slate-100 dark:border-slate-800">
+        <div className="flex items-start justify-between gap-4 px-5 pt-4 pb-4 border-b border-slate-900/10 dark:border-white/12">
           <div className="min-w-0">
-            <p className="text-xs text-slate-500 dark:text-slate-400">
+            <p className="text-xs text-slate-600 dark:text-slate-300/80">
               {station.source} · {station.type} · {statusText}
             </p>
             <h2 id="station-sheet-title" className="text-lg font-bold text-slate-900 dark:text-white font-display mt-0.5">
               {station.name}
             </h2>
-            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+            <p className="text-xs text-slate-600 dark:text-slate-300/80 mt-0.5">
               {station.locality}, {station.city} · {station.altitudeM} m s. n. m.
               {station.distanceKm !== undefined ? ` · A ${station.distanceKm.toFixed(1)} km` : ''}
             </p>
@@ -119,21 +122,21 @@ export const StationDetailSheet: React.FC<StationDetailSheetProps> = ({
             type="button"
             onClick={onClose}
             aria-label="Cerrar ficha de estación"
-            className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0"
+            className="w-10 h-10 flex items-center justify-center rounded-full liquid-glass-chip text-slate-700 dark:text-white/85 shrink-0"
           >
-            <X className="w-5 h-5" />
+            <X className="w-4 h-4" />
           </button>
         </div>
 
         <div className="overflow-y-auto p-5 space-y-6">
           {station.status === 'maintenance' || r.qualityFlag === 'unavailable' ? (
-            <div className="rounded-2xl border border-amber-200 dark:border-amber-900/60 bg-amber-50/70 dark:bg-amber-950/30 p-4 flex items-start gap-3">
-              <AlertCircle className="w-5 h-5 text-amber-700 dark:text-amber-400 shrink-0 mt-0.5" />
+            <div className="rounded-2xl border border-amber-400/40 dark:border-amber-400/30 bg-amber-500/12 dark:bg-amber-500/15 p-4 flex items-start gap-3">
+              <AlertCircle className="w-5 h-5 text-amber-700 dark:text-amber-300 shrink-0 mt-0.5" />
               <div className="space-y-1">
-                <p className="text-sm font-semibold text-amber-900 dark:text-amber-200">
+                <p className="text-sm font-semibold text-amber-950 dark:text-amber-200">
                   Sin observación válida disponible
                 </p>
-                <p className="text-xs text-amber-800 dark:text-amber-300 leading-relaxed">
+                <p className="text-xs text-amber-900/90 dark:text-amber-200/90 leading-relaxed">
                   Esta estación se encuentra en mantenimiento o sin transmisión reciente. En No me lavo los valores se muestran como nulos y no se interpolan artificialmente.
                 </p>
               </div>
@@ -143,37 +146,50 @@ export const StationDetailSheet: React.FC<StationDetailSheetProps> = ({
               {/* Rainfall Accumulations */}
               {isSabStation ? (
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                  <div className="rounded-2xl bg-slate-50 dark:bg-slate-800/60 p-3.5 border border-slate-200/70 dark:border-slate-800">
-                    <p className="text-xs text-slate-500 dark:text-slate-400">Acumulado hoy (0:00)</p>
+                  <div className="rounded-2xl liquid-glass-panel p-3.5">
+                    <p className="text-xs text-slate-600 dark:text-slate-300/80">Acumulado hoy (0:00)</p>
                     <p className="mt-1 text-lg font-bold font-mono tabular-nums text-slate-900 dark:text-white whitespace-nowrap">
                       {r.accDayMm !== null && r.accDayMm !== undefined
                         ? `${r.accDayMm.toFixed(1)} mm`
                         : '--'}
                     </p>
-                    <p className="text-xs mt-0.5 flex items-center gap-1.5 text-slate-700 dark:text-slate-300">
-                      <svg viewBox="0 0 14 14" className="w-3 h-3 shrink-0" aria-hidden="true">
-                        <polygon points="7,1 13,12 1,12" fill={sabScale.color} stroke={sabScale.stroke} strokeWidth="1.3" />
-                      </svg>
+                    <p className="text-xs mt-0.5 flex items-center gap-1.5 text-slate-700 dark:text-slate-200">
+                      {(r.accDayMm ?? 0) > 0 || r.isRainingNow ? (
+                        <svg viewBox="0 0 16 16" className="w-3.5 h-3.5 shrink-0" aria-hidden="true">
+                          <path
+                            d="M8 1.5 C8 1.5 3.5 7 3.5 10 A4.5 4.5 0 0 0 12.5 10 C12.5 7 8 1.5 8 1.5 Z"
+                            fill={sabScale.tier === 'low' ? '#60A5FA' : sabScale.color}
+                            stroke={sabScale.tier === 'low' ? '#2563EB' : sabScale.stroke}
+                            strokeWidth="1.2"
+                          />
+                        </svg>
+                      ) : (
+                        <span
+                          className="w-2.5 h-2.5 rounded-full shrink-0"
+                          style={{ backgroundColor: '#8E9EB2' }}
+                          aria-hidden="true"
+                        />
+                      )}
                       <span className="truncate">{sabScale.label}</span>
                     </p>
                   </div>
-                  <div className="rounded-2xl bg-slate-50 dark:bg-slate-800/60 p-3.5 border border-slate-200/70 dark:border-slate-800">
-                    <p className="text-xs text-slate-500 dark:text-slate-400">Lectura actual</p>
+                  <div className="rounded-2xl liquid-glass-panel p-3.5">
+                    <p className="text-xs text-slate-600 dark:text-slate-300/80">Lectura actual</p>
                     <p className="mt-1 text-lg font-bold font-mono tabular-nums text-slate-900 dark:text-white whitespace-nowrap">
                       {r.rainfallMmH !== null ? `${r.rainfallMmH.toFixed(1)} mm` : '--'}
                     </p>
-                    <p className={`text-xs mt-0.5 ${r.isRainingNow ? 'text-cyan-700 dark:text-cyan-400 font-semibold' : 'text-slate-500 dark:text-slate-400'}`}>
+                    <p className={`text-xs mt-0.5 ${r.isRainingNow ? 'text-sky-600 dark:text-sky-300 font-semibold' : 'text-slate-600 dark:text-slate-300/80'}`}>
                       {r.isRainingNow ? 'Lloviendo ahora' : rainClass.label}
                     </p>
                   </div>
-                  <div className="rounded-2xl bg-slate-50 dark:bg-slate-800/60 p-3.5 border border-slate-200/70 dark:border-slate-800">
-                    <p className="text-xs text-slate-500 dark:text-slate-400">Acumulado 1 h</p>
+                  <div className="rounded-2xl liquid-glass-panel p-3.5">
+                    <p className="text-xs text-slate-600 dark:text-slate-300/80">Acumulado 1 h</p>
                     <p className="mt-1 text-lg font-bold font-mono tabular-nums text-slate-900 dark:text-white whitespace-nowrap">
                       {r.acc1hMm !== null ? `${r.acc1hMm.toFixed(1)} mm` : '--'}
                     </p>
                   </div>
-                  <div className="rounded-2xl bg-slate-50 dark:bg-slate-800/60 p-3.5 border border-slate-200/70 dark:border-slate-800">
-                    <p className="text-xs text-slate-500 dark:text-slate-400">Acumulado 24 h</p>
+                  <div className="rounded-2xl liquid-glass-panel p-3.5">
+                    <p className="text-xs text-slate-600 dark:text-slate-300/80">Acumulado 24 h</p>
                     <p className="mt-1 text-lg font-bold font-mono tabular-nums text-slate-900 dark:text-white whitespace-nowrap">
                       {r.acc24hMm !== null ? `${r.acc24hMm.toFixed(1)} mm` : '--'}
                     </p>
@@ -181,27 +197,27 @@ export const StationDetailSheet: React.FC<StationDetailSheetProps> = ({
                 </div>
               ) : (
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                  <div className="rounded-2xl bg-slate-50 dark:bg-slate-800/60 p-3.5 border border-slate-200/70 dark:border-slate-800">
-                    <p className="text-xs text-slate-500 dark:text-slate-400">Intensidad actual</p>
+                  <div className="rounded-2xl liquid-glass-panel p-3.5">
+                    <p className="text-xs text-slate-600 dark:text-slate-300/80">Intensidad actual</p>
                     <p className="mt-1 text-lg font-bold font-mono tabular-nums text-slate-900 dark:text-white whitespace-nowrap">
                       {r.rainfallMmH !== null ? `${r.rainfallMmH.toFixed(1)} mm/h` : '--'}
                     </p>
-                    <p className="text-xs text-blue-700 dark:text-blue-400 mt-0.5">{rainClass.label}</p>
+                    <p className="text-xs text-sky-700 dark:text-sky-300 mt-0.5">{rainClass.label}</p>
                   </div>
-                  <div className="rounded-2xl bg-slate-50 dark:bg-slate-800/60 p-3.5 border border-slate-200/70 dark:border-slate-800">
-                    <p className="text-xs text-slate-500 dark:text-slate-400">Acumulado 1 h</p>
+                  <div className="rounded-2xl liquid-glass-panel p-3.5">
+                    <p className="text-xs text-slate-600 dark:text-slate-300/80">Acumulado 1 h</p>
                     <p className="mt-1 text-lg font-bold font-mono tabular-nums text-slate-900 dark:text-white whitespace-nowrap">
                       {r.acc1hMm !== null ? `${r.acc1hMm.toFixed(1)} mm` : '--'}
                     </p>
                   </div>
-                  <div className="rounded-2xl bg-slate-50 dark:bg-slate-800/60 p-3.5 border border-slate-200/70 dark:border-slate-800">
-                    <p className="text-xs text-slate-500 dark:text-slate-400">Acumulado 6 h</p>
+                  <div className="rounded-2xl liquid-glass-panel p-3.5">
+                    <p className="text-xs text-slate-600 dark:text-slate-300/80">Acumulado 6 h</p>
                     <p className="mt-1 text-lg font-bold font-mono tabular-nums text-slate-900 dark:text-white whitespace-nowrap">
                       {r.acc6hMm !== null ? `${r.acc6hMm.toFixed(1)} mm` : '--'}
                     </p>
                   </div>
-                  <div className="rounded-2xl bg-slate-50 dark:bg-slate-800/60 p-3.5 border border-slate-200/70 dark:border-slate-800">
-                    <p className="text-xs text-slate-500 dark:text-slate-400">Acumulado 24 h</p>
+                  <div className="rounded-2xl liquid-glass-panel p-3.5">
+                    <p className="text-xs text-slate-600 dark:text-slate-300/80">Acumulado 24 h</p>
                     <p className="mt-1 text-lg font-bold font-mono tabular-nums text-slate-900 dark:text-white whitespace-nowrap">
                       {r.acc24hMm !== null ? `${r.acc24hMm.toFixed(1)} mm` : '--'}
                     </p>
@@ -212,28 +228,28 @@ export const StationDetailSheet: React.FC<StationDetailSheetProps> = ({
               {/* Atmospheric secondary variables or SAB sensor hardware details */}
               {hasClimateVars ? (
                 <div className="grid grid-cols-3 gap-3 text-sm">
-                  <div className="flex items-center gap-2.5 p-3 rounded-xl border border-slate-200/70 dark:border-slate-800">
-                    <Thermometer className="w-4 h-4 text-slate-400 shrink-0" />
+                  <div className="flex items-center gap-2.5 p-3 rounded-2xl liquid-glass-panel">
+                    <Thermometer className="w-4 h-4 text-sky-600 dark:text-sky-400 shrink-0" />
                     <div>
-                      <p className="text-xs text-slate-500 dark:text-slate-400">Temp.</p>
+                      <p className="text-xs text-slate-600 dark:text-slate-300/80">Temp.</p>
                       <p className="font-mono font-semibold tabular-nums text-slate-900 dark:text-white">
                         {formatTemperature(r.temperatureC, preferences.tempUnit)}
                       </p>
                     </div>
                   </div>
-                  <div className="flex items-center gap-2.5 p-3 rounded-xl border border-slate-200/70 dark:border-slate-800">
-                    <Droplets className="w-4 h-4 text-slate-400 shrink-0" />
+                  <div className="flex items-center gap-2.5 p-3 rounded-2xl liquid-glass-panel">
+                    <Droplets className="w-4 h-4 text-sky-600 dark:text-sky-400 shrink-0" />
                     <div>
-                      <p className="text-xs text-slate-500 dark:text-slate-400">Humedad</p>
+                      <p className="text-xs text-slate-600 dark:text-slate-300/80">Humedad</p>
                       <p className="font-mono font-semibold tabular-nums text-slate-900 dark:text-white">
                         {r.humidityPct !== null ? `${r.humidityPct}%` : '--'}
                       </p>
                     </div>
                   </div>
-                  <div className="flex items-center gap-2.5 p-3 rounded-xl border border-slate-200/70 dark:border-slate-800">
-                    <Wind className="w-4 h-4 text-slate-400 shrink-0" />
+                  <div className="flex items-center gap-2.5 p-3 rounded-2xl liquid-glass-panel">
+                    <Wind className="w-4 h-4 text-sky-600 dark:text-sky-400 shrink-0" />
                     <div>
-                      <p className="text-xs text-slate-500 dark:text-slate-400">Viento</p>
+                      <p className="text-xs text-slate-600 dark:text-slate-300/80">Viento</p>
                       <p className="font-mono font-semibold tabular-nums text-slate-900 dark:text-white">
                         {formatWind(r.windKmh, preferences.windUnit)}
                       </p>
@@ -242,19 +258,19 @@ export const StationDetailSheet: React.FC<StationDetailSheetProps> = ({
                 </div>
               ) : (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
-                  <div className="flex items-center gap-2.5 p-3 rounded-xl border border-slate-200/70 dark:border-slate-800">
-                    <Cpu className="w-4 h-4 text-slate-400 shrink-0" />
+                  <div className="flex items-center gap-2.5 p-3 rounded-2xl liquid-glass-panel">
+                    <Cpu className="w-4 h-4 text-sky-600 dark:text-sky-400 shrink-0" />
                     <div className="min-w-0">
-                      <p className="text-xs text-slate-500 dark:text-slate-400">Tecnología del sensor</p>
+                      <p className="text-xs text-slate-600 dark:text-slate-300/80">Tecnología del sensor</p>
                       <p className="font-semibold text-slate-900 dark:text-white truncate">
                         {station.technology ?? station.type}
                       </p>
                     </div>
                   </div>
-                  <div className="flex items-center gap-2.5 p-3 rounded-xl border border-slate-200/70 dark:border-slate-800">
-                    <Gauge className="w-4 h-4 text-slate-400 shrink-0" />
+                  <div className="flex items-center gap-2.5 p-3 rounded-2xl liquid-glass-panel">
+                    <Gauge className="w-4 h-4 text-sky-600 dark:text-sky-400 shrink-0" />
                     <div className="min-w-0">
-                      <p className="text-xs text-slate-500 dark:text-slate-400">Presión atmosférica</p>
+                      <p className="text-xs text-slate-600 dark:text-slate-300/80">Presión atmosférica</p>
                       <p className="font-mono font-semibold tabular-nums text-slate-900 dark:text-white">
                         {r.pressureHpa !== null && r.pressureHpa !== undefined
                           ? `${r.pressureHpa.toFixed(1)} hPa`
@@ -273,15 +289,15 @@ export const StationDetailSheet: React.FC<StationDetailSheetProps> = ({
               <h3 className="text-sm font-bold text-slate-900 dark:text-white font-display">
                 Histórico de lluvia · Últimas 24 horas
               </h3>
-              <span className="text-xs font-mono tabular-nums text-slate-500 dark:text-slate-400">
+              <span className="text-xs font-mono tabular-nums text-slate-600 dark:text-slate-300/80">
                 Máx. escala {maxRain.toFixed(1)} mm/h
               </span>
             </div>
 
             {loading ? (
-              <div className="h-36 rounded-2xl bg-slate-100 dark:bg-slate-800/60 animate-pulse" />
+              <div className="h-36 rounded-2xl liquid-glass-panel animate-pulse" />
             ) : observations.length > 0 ? (
-              <div className="rounded-2xl border border-slate-200/80 dark:border-slate-800 p-4">
+              <div className="rounded-2xl liquid-glass-panel p-4">
                 <div className="flex items-end gap-1 h-28" aria-label="Gráfica de lluvia por hora últimas 24 horas">
                   {observations.map((obs) => {
                     const val = obs.rainfallMm ?? 0;
@@ -293,8 +309,8 @@ export const StationDetailSheet: React.FC<StationDetailSheetProps> = ({
                           title={`${hourLabel}: ${val.toFixed(1)} mm`}
                           className={`w-full rounded-t-sm transition-all ${
                             val > 0
-                              ? 'bg-blue-600 dark:bg-blue-500 group-hover:bg-blue-700'
-                              : 'bg-slate-200 dark:bg-slate-700/70'
+                              ? 'bg-sky-500 dark:bg-sky-400 group-hover:bg-sky-600 dark:group-hover:bg-sky-300'
+                              : 'bg-slate-900/12 dark:bg-white/15'
                           }`}
                           style={{ height: `${heightPct}%` }}
                         />
@@ -302,30 +318,30 @@ export const StationDetailSheet: React.FC<StationDetailSheetProps> = ({
                     );
                   })}
                 </div>
-                <div className="flex justify-between mt-2 text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                <div className="flex justify-between mt-2 text-[11px] font-mono tabular-nums text-slate-600 dark:text-slate-300/80">
                   <span>{observations[0]?.timestamp.slice(11, 16)}</span>
                   <span>{observations[Math.floor(observations.length / 2)]?.timestamp.slice(11, 16)}</span>
                   <span>{observations[observations.length - 1]?.timestamp.slice(11, 16)}</span>
                 </div>
               </div>
             ) : (
-              <p className="text-xs text-slate-500 dark:text-slate-400 rounded-2xl border border-slate-200/70 dark:border-slate-800 p-4">
+              <p className="text-xs text-slate-600 dark:text-slate-300/80 rounded-2xl liquid-glass-panel p-4">
                 No hay serie histórica disponible para esta estación en este momento.
               </p>
             )}
           </div>
 
           {/* Traceability metadata block */}
-          <div className="rounded-2xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200/70 dark:border-slate-800 p-4 space-y-2 text-xs text-slate-600 dark:text-slate-300">
+          <div className="rounded-2xl liquid-glass-panel p-4 space-y-2 text-xs text-slate-700 dark:text-slate-300">
             <div className="flex items-center gap-2 font-semibold text-slate-900 dark:text-white">
-              <Gauge className="w-4 h-4 text-slate-500" />
+              <Gauge className="w-4 h-4 text-sky-600 dark:text-sky-400" />
               <span>Trazabilidad del dato</span>
             </div>
             <p>
-              Fuente: <strong className="font-medium text-slate-800 dark:text-slate-100">{traceability?.source ?? station.source}</strong> · Tipo:{' '}
+              Fuente: <strong className="font-medium text-slate-900 dark:text-white">{traceability?.source ?? station.source}</strong> · Tipo:{' '}
               {r.dataCategory === 'observation' ? 'Observación directa' : 'Estimación normalizada'}
             </p>
-            <p className="flex flex-wrap items-center gap-x-2 gap-y-1 font-mono tabular-nums text-[11px] text-slate-500 dark:text-slate-400">
+            <p className="flex flex-wrap items-center gap-x-2 gap-y-1 font-mono tabular-nums text-[11px] text-slate-600 dark:text-slate-300/80">
               <Clock className="w-3.5 h-3.5 shrink-0" />
               <span>Medición: {r.observedAt ? new Date(r.observedAt).toLocaleTimeString('es-CO', { hour: '2-digit', minute: '2-digit' }) : 'Sin lectura'} ({freshness.label})</span>
               <span aria-hidden="true">·</span>
@@ -333,7 +349,7 @@ export const StationDetailSheet: React.FC<StationDetailSheetProps> = ({
               <span aria-hidden="true">·</span>
               <span>{qualityText}</span>
             </p>
-            <p className="text-[11px] text-slate-500 dark:text-slate-400">
+            <p className="text-[11px] text-slate-600 dark:text-slate-300/80">
               Coordenadas: <span className="font-mono tabular-nums">{station.latitude.toFixed(4)}, {station.longitude.toFixed(4)}</span>
               {station.sensorId ? (
                 <>

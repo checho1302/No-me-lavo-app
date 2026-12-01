@@ -2,6 +2,7 @@ import 'dotenv/config';
 import express from 'express';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import http from 'node:http';
 import path from 'node:path';
 import {
   fetchBogotaLocalitiesGeoJson,
@@ -514,8 +515,8 @@ async function fetchRadarProducts(): Promise<RadarProductsResponse> {
     };
 
     const host = sanitizeRainViewerHost(json.host);
-    const past = (json.radar?.past ?? []).slice(-8);
-    const nowcast = (json.radar?.nowcast ?? []).slice(0, 3);
+    const past = (json.radar?.past ?? []).slice(-12);
+    const nowcast = (json.radar?.nowcast ?? []).slice(0, 4);
 
     const formatTimeLabel = (unixSec: number, isForecast: boolean) => {
       const d = new Date(unixSec * 1000);
@@ -1201,12 +1202,18 @@ async function startServer() {
     res.json({ deleted: true });
   });
 
+  const httpServer = http.createServer(app);
+
   // --- Vite / Static Frontend Serving ---
   const distDir = path.resolve(process.cwd(), 'dist');
   if (!IS_PROD) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: {
+        middlewareMode: true,
+        hmr: { server: httpServer },
+        watch: process.env.DISABLE_HMR === 'true' ? null : undefined,
+      },
       appType: 'spa',
     });
     app.use(vite.middlewares);
@@ -1241,7 +1248,7 @@ async function startServer() {
     }
   );
 
-  app.listen(PORT, '0.0.0.0', () => {
+  httpServer.listen(PORT, '0.0.0.0', () => {
     console.log(`No me lavo app server listening on http://localhost:${PORT}`);
   });
 }

@@ -161,11 +161,11 @@ export const DestinationSearchBar: React.FC<DestinationSearchBarProps> = ({
 
   return (
     <div ref={containerRef} className="relative w-full pointer-events-auto">
-      <div className="flex items-center gap-2.5 h-11 px-4 rounded-full bg-white/88 dark:bg-[#191D24]/88 backdrop-blur-xl border border-slate-200/80 dark:border-white/12 shadow-[0_6px_24px_rgba(15,23,42,0.10)] dark:shadow-[0_8px_28px_rgba(0,0,0,0.45)] focus-within:border-sky-500/70 transition-colors">
+      <div className="flex items-center gap-2.5 h-11 px-4 rounded-full liquid-glass focus-within:ring-2 focus-within:ring-sky-400/50 transition-all">
         {destination ? (
-          <Navigation className="w-4 h-4 text-sky-600 dark:text-sky-400 shrink-0" />
+          <Navigation className="w-4 h-4 text-sky-500 dark:text-sky-400 shrink-0" />
         ) : (
-          <Search className="w-4 h-4 text-slate-400 dark:text-slate-400 shrink-0" />
+          <Search className="w-4 h-4 text-slate-500 dark:text-slate-300/80 shrink-0" />
         )}
         <input
           type="text"
@@ -175,9 +175,9 @@ export const DestinationSearchBar: React.FC<DestinationSearchBarProps> = ({
             setQuery(e.target.value);
             if (!focused) setFocused(true);
           }}
-          placeholder="¿A dónde vas? (evita la lluvia)"
+          placeholder="¿A dónde vas?"
           aria-label="Buscar destino para calcular ruta evitando la lluvia"
-          className="flex-1 min-w-0 bg-transparent text-[13px] font-medium text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-400 focus:outline-none py-1.5"
+          className="flex-1 min-w-0 bg-transparent text-[13px] font-medium text-slate-900 dark:text-slate-100 placeholder:text-slate-500 dark:placeholder:text-slate-300/75 focus:outline-none py-1.5"
         />
         {(query.length > 0 || destination) && (
           <button
@@ -189,27 +189,27 @@ export const DestinationSearchBar: React.FC<DestinationSearchBarProps> = ({
               onClearDestination();
             }}
             aria-label="Limpiar destino"
-            className="w-7 h-7 -mr-1.5 rounded-full flex items-center justify-center text-slate-400 hover:bg-slate-200/70 dark:hover:bg-white/10 hover:text-slate-700 dark:hover:text-slate-200 transition-colors"
+            className="w-7 h-7 -mr-1.5 rounded-full liquid-glass-chip flex items-center justify-center text-slate-600 dark:text-slate-200"
           >
-            <X className="w-4 h-4" />
+            <X className="w-3.5 h-3.5" />
           </button>
         )}
       </div>
 
       {showDropdown && (
-        <div className="absolute left-0 right-0 mt-2 rounded-2xl bg-white/95 dark:bg-[#161A22]/96 backdrop-blur-xl border border-slate-200/85 dark:border-white/12 shadow-2xl overflow-hidden z-40 max-h-72 overflow-y-auto">
+        <div className="absolute left-0 right-0 mt-2 rounded-3xl liquid-glass-sheet overflow-hidden z-40 max-h-72 overflow-y-auto">
           {loading && (
-            <p className="px-4 py-3 text-xs text-slate-500 dark:text-slate-400">
+            <p className="px-4 py-3 text-xs text-slate-600 dark:text-slate-300">
               Buscando lugares...
             </p>
           )}
 
           {searchError && (
-            <p className="px-4 py-3 text-xs text-amber-700 dark:text-amber-400">{searchError}</p>
+            <p className="px-4 py-3 text-xs text-amber-700 dark:text-amber-300">{searchError}</p>
           )}
 
           {!loading && suggestions.length > 0 && (
-            <ul role="listbox" className="divide-y divide-slate-100 dark:divide-slate-800">
+            <ul role="listbox" className="divide-y divide-slate-900/8 dark:divide-white/10">
               {suggestions.map((sug, idx) => {
                 const pred = sug.placePrediction;
                 if (!pred) return null;
@@ -218,7 +218,7 @@ export const DestinationSearchBar: React.FC<DestinationSearchBarProps> = ({
                     <button
                       type="button"
                       onClick={() => void handleSelectSuggestion(sug)}
-                      className="w-full min-h-[50px] px-4 py-2.5 flex items-start gap-3 text-left hover:bg-slate-50 dark:hover:bg-slate-800/70 transition-colors"
+                      className="w-full min-h-[50px] px-4 py-2.5 flex items-start gap-3 text-left hover:bg-slate-900/5 dark:hover:bg-white/[0.07] transition-colors"
                     >
                       <MapPin className="w-4 h-4 text-sky-600 dark:text-sky-400 shrink-0 mt-0.5" />
                       <div className="min-w-0">
@@ -226,7 +226,7 @@ export const DestinationSearchBar: React.FC<DestinationSearchBarProps> = ({
                           {pred.mainText?.text ?? pred.text.text}
                         </p>
                         {pred.secondaryText?.text && (
-                          <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                          <p className="text-xs text-slate-600 dark:text-slate-300/80 truncate">
                             {pred.secondaryText.text}
                           </p>
                         )}
@@ -240,7 +240,7 @@ export const DestinationSearchBar: React.FC<DestinationSearchBarProps> = ({
 
           {!loading && query.trim().length < 2 && favorites.length > 0 && (
             <div className="p-2">
-              <p className="px-2.5 py-1 text-[11px] font-bold uppercase tracking-wider text-slate-400">
+              <p className="px-2.5 py-1 text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
                 Tus favoritos
               </p>
               {favorites.map((fav) => (
@@ -257,14 +257,14 @@ export const DestinationSearchBar: React.FC<DestinationSearchBarProps> = ({
                     setQuery(fav.label);
                     setFocused(false);
                   }}
-                  className="w-full min-h-[44px] px-2.5 py-2 rounded-xl flex items-center gap-2.5 text-left hover:bg-slate-50 dark:hover:bg-slate-800/70"
+                  className="w-full min-h-[44px] px-2.5 py-2 rounded-xl flex items-center gap-2.5 text-left hover:bg-slate-900/5 dark:hover:bg-white/[0.07] transition-colors"
                 >
                   <Bookmark className="w-4 h-4 text-sky-600 dark:text-sky-400 shrink-0" />
                   <div className="min-w-0">
                     <p className="text-sm font-semibold text-slate-900 dark:text-white truncate">
                       {fav.label}
                     </p>
-                    <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                    <p className="text-xs text-slate-600 dark:text-slate-300/80 truncate">
                       {fav.city}
                     </p>
                   </div>

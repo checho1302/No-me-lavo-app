@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { ChevronDown, CloudRain, User } from 'lucide-react';
+import { ChevronDown, CloudRain, User, X } from 'lucide-react';
 import { COLOMBIA_LOCALITIES } from './data/colombiaCatalog';
 import { AlertsSheet } from './components/AlertsSheet';
 import { ForecastSheet } from './components/ForecastSheet';
@@ -8,6 +8,7 @@ import { FunctionWheel, type WheelActionId } from './components/FunctionWheel';
 import { LocationSheet } from './components/LocationSheet';
 import { OfflineBanner } from './components/PWAInstallButton';
 import { ProfileSheet } from './components/ProfileSheet';
+import type { FuelGpsTrackingStatus } from './components/VehicleExpensesSection';
 import { ReportSheet } from './components/ReportSheet';
 import { StationDetailSheet } from './components/StationDetailSheet';
 import { StationsListSheet } from './components/StationsListSheet';
@@ -45,6 +46,12 @@ import {
   type TimedGpsFix,
 } from './utils/routeWeatherLogic';
 import { formatTemperature } from './utils/weatherLogic';
+import {
+  calculateGpsSegmentKm,
+  loadVehicleProfileState,
+  saveVehicleProfileState,
+  type VehicleProfileState,
+} from './utils/vehicleLogic';
 
 const PREFS_STORAGE_KEY = 'nomelavo_prefs_v2';
 
@@ -111,7 +118,10 @@ export default function App() {
     const raw = (import.meta.env.VITE_GOOGLE_MAPS_API_KEY as string | undefined)?.trim() ?? '';
     return Boolean(raw && raw !== 'MY_GOOGLE_MAPS_API_KEY');
   });
-  const [quotaExceeded, setQuotaExceeded] = useState(false);
+  const [quotaExceeded, setQuotaExceeded] = useState<boolean>(() =>
+    Boolean((window as unknown as { __gmpQuotaExceeded?: boolean }).__gmpQuotaExceeded)
+  );
+  const [quotaBannerDismissed, setQuotaBannerDismissed] = useState(false);
   const [routeActive, setRouteActive] = useState(false);
   const [isNavigating, setIsNavigating] = useState(false);
   const [wheelOpen, setWheelOpen] = useState(false);
@@ -138,6 +148,108 @@ export default function App() {
   const manualOverrideRef = React.useRef(false);
   const lastWeatherGpsRef = React.useRef<{ lat: number; lng: number } | null>(null);
   const lastTimedGpsRef = React.useRef<(TimedGpsFix & { speedKmh: number }) | null>(null);
+
+  // Lifted vehicle & GPS gasoline trip tracker state (runs even when ProfileSheet is closed)
+  const [vehicleState, setVehicleState] = useState<VehicleProfileState>(() =>
+    loadVehicleProfileState()
+  );
+  const [fuelGpsStatus, setFuelGpsStatus] = useState<FuelGpsTrackingStatus>('idle');
+  const [fuelGpsError, setFuelGpsError] = useState<string | null>(null);
+  const lastFuelGpsRef = React.useRef<{ lat: number; lng: number; ts: number } | null>(null);
+
+  const handleVehicleStateChange = useCallback((next: VehicleProfileState) => {
+    setVehicleState(next);
+    saveVehicleProfileState(next);
+  }, []);
+
+  const handleResetFuelAnchor = useCallback(() => {
+    lastFuelGpsRef.current = null;
+  }, []);
+
+  const handleToggleFuelTracking = useCallback(() => {
+    setFuelGpsError(null);
+    setVehicleState((prev) => {
+      const nextActive = !prev.fuelTracker.trackingActive;
+      if (!nextActive) {
+        lastFuelGpsRef.current = null;
+      }
+      const next: VehicleProfileState = {
+        ...prev,
+        fuelTracker: {
+          ...prev.fuelTracker,
+          trackingActive: nextActive,
+        },
+      };
+      saveVehicleProfileState(next);
+      return next;
+    });
+  }, []);
+
+  // Continuous background GPS trip distance measurement for gasoline consumption & yield
+  useEffect(() => {
+    if (!vehicleState.fuelTracker.trackingActive) {
+      setFuelGpsStatus('idle');
+      return;
+    }
+    if (!navigator.geolocation) {
+      setFuelGpsStatus('error');
+      setFuelGpsError('Tu navegador no soporta medición por GPS.');
+      return;
+    }
+
+    setFuelGpsStatus('locating');
+    setFuelGpsError(null);
+
+    const watchId = navigator.geolocation.watchPosition(
+      (pos) => {
+        const lat = pos.coords.latitude;
+        const lng = pos.coords.longitude;
+        const acc = Number.isFinite(pos.coords.accuracy) ? pos.coords.accuracy : null;
+        const ts = typeof pos.timestamp === 'number' && pos.timestamp > 0 ? pos.timestamp : Date.now();
+
+        setFuelGpsStatus('tracking');
+        setFuelGpsError(null);
+
+        const prevFix = lastFuelGpsRef.current;
+        if (!prevFix) {
+          lastFuelGpsRef.current = { lat, lng, ts };
+          return;
+        }
+
+        const elapsedMs = Math.max(0, ts - prevFix.ts);
+        const deltaKm = calculateGpsSegmentKm(prevFix.lat, prevFix.lng, lat, lng, acc, elapsedMs);
+        if (deltaKm > 0) {
+          lastFuelGpsRef.current = { lat, lng, ts };
+          setVehicleState((prev) => {
+            if (!prev.fuelTracker.trackingActive) return prev;
+            const nextTripKm = Math.round((prev.fuelTracker.currentTripKm + deltaKm) * 100) / 100;
+            const next: VehicleProfileState = {
+              ...prev,
+              fuelTracker: {
+                ...prev.fuelTracker,
+                currentTripKm: nextTripKm,
+              },
+            };
+            saveVehicleProfileState(next);
+            return next;
+          });
+        }
+      },
+      (err) => {
+        setFuelGpsStatus('error');
+        if (err.code === err.PERMISSION_DENIED) {
+          setFuelGpsError('Permiso de ubicación denegado. Activa el GPS para medir el recorrido.');
+        } else {
+          setFuelGpsError('No se pudo obtener señal GPS estable en este momento.');
+        }
+      },
+      { enableHighAccuracy: true, maximumAge: 3000, timeout: 15000 }
+    );
+
+    return () => {
+      navigator.geolocation.clearWatch(watchId);
+    };
+  }, [vehicleState.fuelTracker.trackingActive]);
 
   // Sync Tailwind .dark class on <html>
   useEffect(() => {
@@ -580,28 +692,38 @@ export default function App() {
     return currentRainProbPct !== null ? `${cond} · ${currentRainProbPct}% prob.` : cond;
   }, [weather?.current.conditionLabel, weather?.rainfall.levelLabel, currentRainProbPct]);
 
+  const showQuotaBanner = quotaExceeded && !quotaBannerDismissed;
+
   return (
-    <div className="relative h-[100dvh] w-screen overflow-hidden select-none bg-[#E8ECEF] dark:bg-[#111419]">
-      {/* Mandatory Google Maps Platform Demo Quota Notice (only visible if quota is exceeded) */}
-      {quotaExceeded && (
-        <div className="bg-amber-50 border-b border-amber-200 text-amber-900 px-4 py-2.5 text-xs md:text-sm text-center sticky top-0 z-50 shadow-sm">
+    <div className="relative h-[100dvh] w-screen overflow-hidden select-none bg-[#f3f3f1] dark:bg-[#0a0c10]">
+      {/* Compact Dismissible Google Maps Platform Quota Notice (only visible if quota is exceeded) */}
+      {showQuotaBanner && (
+        <div className="bg-amber-50/95 dark:bg-amber-950/90 backdrop-blur-md border-b border-amber-200 dark:border-amber-800/70 text-amber-900 dark:text-amber-100 px-3 py-2 text-xs text-center fixed top-0 left-0 right-0 z-50 shadow-sm flex items-center justify-center gap-2">
           <span>
             Google Maps Platform quota reached. If you are the app owner, visit{' '}
             <a
               href="https://developers.google.com/maps/ai/ai-studio?utm_campaign=gmp_mcp_codeassist_v1_aistudio#quota_exceeded_errors"
               target="_blank"
               rel="noopener noreferrer"
-              className="underline font-semibold text-amber-950 hover:text-amber-800"
+              className="underline font-semibold text-amber-950 dark:text-white hover:opacity-80"
             >
               maps developer site
             </a>{' '}
             for instructions to update your account.
           </span>
+          <button
+            type="button"
+            onClick={() => setQuotaBannerDismissed(true)}
+            aria-label="Cerrar aviso de cuota"
+            className="w-6 h-6 rounded-full inline-flex items-center justify-center hover:bg-amber-900/10 dark:hover:bg-white/15 shrink-0"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
         </div>
       )}
 
-      {/* 1. Full-Screen Live Waze-Style Traffic, Rain-Avoidance & SAB Bogotá Map */}
-      {mapsApiKey ? (
+      {/* 1. Full-Screen Live Traffic, Rain-Avoidance & SAB Bogotá Map (automatic clean fallback if Google Maps quota is reached) */}
+      {mapsApiKey && !quotaExceeded ? (
         <WazeGoogleMap
           apiKey={mapsApiKey}
           center={{
@@ -626,36 +748,44 @@ export default function App() {
           onRouteActiveChange={setRouteActive}
           onNavigatingChange={setIsNavigating}
         />
-      ) : mapsConfigResolved ? (
+      ) : mapsConfigResolved || quotaExceeded ? (
         <FullScreenWeatherMap
           center={{
             latitude: selectedLoc.latitude,
             longitude: selectedLoc.longitude,
             locality: activeLocalityName,
             city: activeCityName,
+            isGps: selectedLoc.isGps,
           }}
           stations={stations}
           radar={radar}
           bogotaGeoJson={bogotaGeoJson}
+          favorites={favorites}
           theme={preferences.theme}
           radarBarOpen={radarBarOpen}
+          topOffsetForBanner={showQuotaBanner}
           onCloseRadarBar={() => setRadarBarOpen(false)}
           onRefreshRadar={fetchRadar}
           onSelectStation={(st) => setSelectedStation(st)}
+          onRouteActiveChange={setRouteActive}
         />
       ) : null}
 
-      {/* 2. Top Floating Minimal Header: Frosted Weather Pill (Left) & Profile Circle (Right) */}
+      {/* 2. Top Floating Minimal Header: Liquid Glass Weather Pill (Left) & Profile Circle (Right) */}
       {!isNavigating && (
-        <header className="fixed top-0 left-0 right-0 z-20 px-3.5 pt-3 sm:px-4 sm:pt-3.5 flex items-start justify-between gap-3 pointer-events-none pt-safe">
-          {/* Compact Frosted-Glass Live Weather & Locality Pill */}
+        <header
+          className={`fixed ${
+            showQuotaBanner ? 'top-10' : 'top-0'
+          } left-0 right-0 z-20 px-3.5 pt-3 sm:px-4 sm:pt-3.5 flex items-start justify-between gap-3 pointer-events-none pt-safe transition-all`}
+        >
+          {/* Compact Liquid Glass Live Weather & Locality Pill */}
           <button
             type="button"
             onClick={() => setLocationSheetOpen(true)}
             aria-label={`Cambiar ubicación: ${activeLocalityName}, ${activeCityName}`}
-            className="pointer-events-auto h-11 max-w-[calc(100vw-84px)] sm:max-w-[260px] pl-1.5 pr-3.5 rounded-full bg-white/88 dark:bg-[#171B22]/88 backdrop-blur-xl border border-slate-200/80 dark:border-white/12 shadow-[0_6px_24px_rgba(15,23,42,0.10)] dark:shadow-[0_8px_28px_rgba(0,0,0,0.45)] hover:bg-white dark:hover:bg-[#1D222B]/95 flex items-center gap-2.5 text-left transition-colors"
+            className="pointer-events-auto h-11 max-w-[calc(100vw-84px)] sm:max-w-[260px] pl-1.5 pr-3.5 rounded-full liquid-glass liquid-glass-interactive flex items-center gap-2.5 text-left"
           >
-            <div className="w-8 h-8 rounded-full bg-sky-100/90 dark:bg-sky-500/20 text-sky-600 dark:text-sky-400 flex items-center justify-center shrink-0">
+            <div className="w-8 h-8 rounded-full bg-sky-500/18 dark:bg-sky-400/20 border border-sky-400/30 text-sky-600 dark:text-sky-300 flex items-center justify-center shrink-0 shadow-[inset_0_1px_0.5px_rgba(255,255,255,0.45)]">
               <CloudRain className="w-4 h-4" />
             </div>
             {weather?.current.temperatureC !== null && weather?.current.temperatureC !== undefined && (
@@ -666,15 +796,15 @@ export default function App() {
             <div className="min-w-0 flex flex-col justify-center">
               <div className="flex items-center gap-0.5 text-xs font-semibold text-slate-900 dark:text-white leading-tight">
                 <span className="truncate">{activeLocalityName}</span>
-                <ChevronDown className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                <ChevronDown className="w-3.5 h-3.5 text-slate-500 dark:text-slate-300 shrink-0" />
               </div>
-              <p className="text-[10px] font-medium text-slate-500 dark:text-slate-400 leading-tight truncate">
+              <p className="text-[10px] font-medium text-slate-600 dark:text-slate-300/85 leading-tight truncate">
                 {weatherSummaryLine}
               </p>
             </div>
           </button>
 
-          {/* Top-Right Minimal Frosted Profile Circle */}
+          {/* Top-Right Minimal Liquid Glass Profile Circle */}
           <button
             type="button"
             onClick={() => {
@@ -683,24 +813,37 @@ export default function App() {
             }}
             aria-label="Abrir perfil"
             title="Perfil"
-            className="pointer-events-auto relative w-11 h-11 rounded-full bg-white/88 dark:bg-[#171B22]/88 backdrop-blur-xl border border-slate-200/80 dark:border-white/12 shadow-[0_6px_24px_rgba(15,23,42,0.10)] dark:shadow-[0_8px_28px_rgba(0,0,0,0.45)] hover:bg-white dark:hover:bg-[#1D222B]/95 active:scale-95 flex items-center justify-center text-slate-700 dark:text-slate-200 transition-all shrink-0"
+            className="pointer-events-auto relative w-11 h-11 rounded-full liquid-glass liquid-glass-interactive flex items-center justify-center text-slate-800 dark:text-slate-100 shrink-0"
           >
             <User className="w-[18px] h-[18px] stroke-[1.9]" />
             <span
               aria-hidden="true"
-              className={`absolute top-2 right-2 w-2 h-2 rounded-full border border-white dark:border-[#171B22] ${
-                preferences.gpsEnabled ? 'bg-emerald-500' : 'bg-emerald-500/85'
+              className={`absolute top-2 right-2 w-2 h-2 rounded-full border border-white/90 dark:border-slate-900/90 ${
+                preferences.gpsEnabled ? 'bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.8)]' : 'bg-emerald-500/85'
               }`}
             />
           </button>
         </header>
       )}
 
-      {/* 3. Bottom-Center Radial Function Wheel ("una rueda para las funciones") */}
+      {/* 3. Bottom-Center Liquid Glass Dock */}
       {!routeActive && (
         <FunctionWheel
           open={wheelOpen}
           radarBarOpen={radarBarOpen}
+          activeTab={
+            stationsSheetOpen
+              ? 'estaciones'
+              : forecastSheetOpen
+                ? 'pronostico'
+                : alertsSheetOpen
+                  ? 'alertas'
+                  : reportSheetOpen
+                    ? 'reportar'
+                    : radarBarOpen
+                      ? 'radar'
+                      : null
+          }
           alertCount={combinedAlerts.length}
           rainingStationsCount={rainingStationsCount}
           onToggleOpen={() => setWheelOpen((o) => !o)}
@@ -723,6 +866,12 @@ export default function App() {
         }}
         favorites={favorites}
         gpsEnabled={preferences.gpsEnabled}
+        vehicleState={vehicleState}
+        onChangeVehicleState={handleVehicleStateChange}
+        fuelGpsStatus={fuelGpsStatus}
+        fuelGpsError={fuelGpsError}
+        onToggleFuelTracking={handleToggleFuelTracking}
+        onResetFuelAnchor={handleResetFuelAnchor}
         onUpdatePreferences={updatePreferences}
         onRequestGps={handleRequestGps}
         onRevokeGps={handleRevokeGps}
