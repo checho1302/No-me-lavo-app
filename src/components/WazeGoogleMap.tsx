@@ -27,8 +27,12 @@ import {
   TrafficCone,
   X,
 } from 'lucide-react';
-import type { FavoriteLocation, RadarProductsResponse, WeatherStation } from '../types/weather';
+import type { CitizenReport, FavoriteLocation, RadarProductsResponse, WeatherStation } from '../types/weather';
 import { classifySabDailyAccumulation } from '../utils/weatherLogic';
+import {
+  formatRelativeTimeEs,
+  getReportTypeLabel,
+} from '../utils/reportCatalog';
 import {
   computeBearingDeg,
   computeRelativeArrowRotation,
@@ -54,6 +58,7 @@ import {
 } from './DestinationSearchBar';
 import { LiveSpeedometer } from './LiveSpeedometer';
 import { MapPinOverlay } from './MapPinOverlay';
+import { ReportCategoryIcon } from './ReportCategoryIcon';
 import { TurnManeuverIcon } from './TurnManeuverIcon';
 import {
   WazeRouteController,
@@ -87,6 +92,7 @@ interface WazeGoogleMapProps {
   stations: WeatherStation[];
   radar: RadarProductsResponse | null;
   bogotaGeoJson: unknown | null;
+  reports?: CitizenReport[];
   favorites: FavoriteLocation[];
   theme: 'light' | 'dark';
   radarBarOpen: boolean;
@@ -400,6 +406,7 @@ export const WazeGoogleMap: React.FC<WazeGoogleMapProps> = ({
   stations,
   radar,
   bogotaGeoJson,
+  reports = [],
   favorites,
   theme,
   radarBarOpen,
@@ -414,6 +421,7 @@ export const WazeGoogleMap: React.FC<WazeGoogleMapProps> = ({
   const [showStations, setShowStations] = useState(true);
   const [radarOpacity, setRadarOpacity] = useState(0.68);
   const [showLegend, setShowLegend] = useState(false);
+  const [selectedMapReport, setSelectedMapReport] = useState<CitizenReport | null>(null);
 
   const [destination, setDestination] = useState<RouteDestination | null>(null);
   const [travelMode, setTravelMode] = useState<NavTravelMode>('DRIVING');
@@ -842,7 +850,55 @@ export const WazeGoogleMap: React.FC<WazeGoogleMapProps> = ({
                 </MapPinOverlay>
               );
             })}
+
+          {/* Community Report Cartoon Pins on Map */}
+          {reports.slice(0, 15).map((rep) => (
+            <MapPinOverlay
+              key={rep.id}
+              position={{ lat: rep.latitude, lng: rep.longitude }}
+              title={`${getReportTypeLabel(rep.type, rep.subtype)} · ${rep.locality}`}
+              zIndex={46}
+              interactive={true}
+              onClick={() => setSelectedMapReport(rep)}
+            >
+              <button
+                type="button"
+                aria-label={`Reporte: ${getReportTypeLabel(rep.type, rep.subtype)} en ${rep.locality}`}
+                className="w-10 h-10 rounded-full bg-white dark:bg-[#1e2330] border-2 border-white dark:border-slate-700 shadow-[0_4px_12px_rgba(0,0,0,0.34)] flex items-center justify-center transition-transform hover:scale-110 active:scale-95 focus:outline-none"
+              >
+                <ReportCategoryIcon type={rep.type} className="w-7 h-7" />
+              </button>
+            </MapPinOverlay>
+          ))}
         </GoogleMap>
+
+        {/* Compact Popover when tapping a Community Report Pin on the Map */}
+        {selectedMapReport && (
+          <div className="fixed left-3.5 right-3.5 sm:left-1/2 sm:-translate-x-1/2 sm:w-[340px] bottom-[96px] sm:bottom-[104px] z-30 rounded-[24px] liquid-glass p-3.5 flex items-start gap-3">
+            <div className="w-11 h-11 rounded-full bg-white/95 dark:bg-white/12 flex items-center justify-center shrink-0 shadow-xs">
+              <ReportCategoryIcon type={selectedMapReport.type} className="w-8 h-8" />
+            </div>
+            <div className="min-w-0 flex-1">
+              <p className="text-sm font-bold text-slate-900 dark:text-white leading-tight truncate">
+                {getReportTypeLabel(selectedMapReport.type, selectedMapReport.subtype)}
+              </p>
+              <p className="text-[11px] text-slate-500 dark:text-slate-300/80 mt-0.5">
+                {selectedMapReport.locality} · {formatRelativeTimeEs(selectedMapReport.createdAt)}
+              </p>
+              <p className="text-xs text-slate-700 dark:text-slate-200 mt-1 line-clamp-2">
+                {selectedMapReport.description}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setSelectedMapReport(null)}
+              aria-label="Cerrar detalle de reporte"
+              className="w-8 h-8 rounded-full liquid-glass-chip text-slate-700 dark:text-slate-200 flex items-center justify-center shrink-0"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        )}
 
         {/* Top-Center Frosted Pill "¿A dónde vas?" Search Bar */}
         {!isNavigating && (
@@ -1006,14 +1062,14 @@ export const WazeGoogleMap: React.FC<WazeGoogleMapProps> = ({
           </div>
         )}
 
-        {/* Right Edge Minimal Circular & Capsule Liquid Glass Map Controls */}
+        {/* Right Edge Minimal Circular & Capsule Liquid Glass Map Controls + Yellow Quick-Report FAB */}
         <div
-          className={`fixed right-3.5 sm:right-4 z-20 flex flex-col gap-2.5 transition-all ${
+          className={`fixed right-3.5 sm:right-4 z-20 flex flex-col items-center gap-2.5 transition-all ${
             destination
               ? isNavigating
-                ? 'bottom-[142px] sm:bottom-36'
+                ? 'bottom-[138px] sm:bottom-36'
                 : 'bottom-[332px] sm:bottom-72'
-              : 'bottom-[86px] sm:bottom-10'
+              : 'bottom-[86px] sm:bottom-9'
           }`}
         >
           {activeRoute && (

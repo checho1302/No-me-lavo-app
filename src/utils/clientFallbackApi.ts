@@ -21,8 +21,10 @@ import {
   evaluateAlertRules,
   fuzzCoordinates,
   isSafeReportPhotoDataUrl,
+  parseRealEarthTimestampToUnix,
   sanitizeRainViewerHost,
   sanitizeRainViewerTileUrl,
+  sanitizeRealEarthCloudTileUrl,
 } from './weatherLogic';
 
 const LOCAL_FAVS_KEY = 'nomelavo_local_favorites_v1';
@@ -192,6 +194,7 @@ export function getLocalReports(): CitizenReport[] {
 
 export function addLocalReport(payload: {
   type: CitizenReport['type'];
+  subtype?: string | null;
   description: string;
   locality: string;
   latitude: number;
@@ -206,6 +209,7 @@ export function addLocalReport(payload: {
   const next: CitizenReport = {
     id: `rep-${Date.now()}`,
     type: payload.type,
+    subtype: payload.subtype ?? null,
     description: payload.description,
     locality: payload.locality,
     latitude: coords.latitude,
@@ -213,9 +217,24 @@ export function addLocalReport(payload: {
     locationProtected: payload.protectLocation,
     photoDataUrl: safePhoto,
     moderationStatus: 'verificado',
+    confirmations: 1,
     createdAt: new Date().toISOString(),
   };
   const updated = [next, ...getLocalReports()];
+  writeLocalList(LOCAL_REPORTS_KEY, updated);
+  return updated;
+}
+
+export function confirmLocalReport(id: string): CitizenReport[] {
+  const updated = getLocalReports().map((rep) =>
+    rep.id === id ? { ...rep, confirmations: (rep.confirmations ?? 1) + 1 } : rep
+  );
+  writeLocalList(LOCAL_REPORTS_KEY, updated);
+  return updated;
+}
+
+export function deleteLocalReport(id: string): CitizenReport[] {
+  const updated = getLocalReports().filter((rep) => rep.id !== id);
   writeLocalList(LOCAL_REPORTS_KEY, updated);
   return updated;
 }
@@ -480,26 +499,36 @@ export async function fetchFallbackForecast(loc: {
 }
 
 export async function fetchFallbackRadar(): Promise<RadarProductsResponse> {
-  const rv = await fetchJsonOrNull<{
-    host?: string;
-    radar?: {
-      past?: Array<{ time: number; path: string }>;
-      nowcast?: Array<{ time: number; path: string }>;
-    };
-  }>('https://api.rainviewer.com/public/weather-maps.json');
+  const [rv, goesJson] = await Promise.all([
+    fetchJsonOrNull<{
+      host?: string;
+      radar?: {
+        past?: Array<{ time: number; path: string }>;
+        nowcast?: Array<{ time: number; path: string }>;
+      };
+    }>('https://api.rainviewer.com/public/weather-maps.json'),
+    fetchJsonOrNull<Record<string, unknown>>(
+      'https://realearth.ssec.wisc.edu/api/times?products=G19-ABI-FD-BAND13'
+    ),
+  ]);
 
   const host = sanitizeRainViewerHost(rv?.host);
   const formatFrameLabel = (unixSec: number, isForecast: boolean) => {
     const dt = new Date(unixSec * 1000);
-    const hhmm = dt.toLocaleTimeString('es-CO', { hour: '2-digit', minute: '2-digit' });
-    return isForecast ? `Pronóstico ${hhmm}` : hhmm;
+    const hhmm = dt.toLocaleTimeString('es-CO', {
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+      timeZone: 'America/Bogota',
+    });
+    return isForecast ? `${hhmm} (est.)` : hhmm;
   };
 
   const buildSafeFrame = (
     f: { time: number; path: string },
     isForecast: boolean
   ): RadarFrame | null => {
-    const tileUrlTemplate = sanitizeRainViewerTileUrl(host, f.path, 2);
+    const tileUrlTemplate = sanitizeRainViewerTileUrl(host, f.path, 6);
     if (!tileUrlTemplate || !Number.isFinite(f.time)) return null;
     return {
       time: f.time,
@@ -512,14 +541,33 @@ export async function fetchFallbackRadar(): Promise<RadarProductsResponse> {
 
   const frames: RadarFrame[] = [
     ...(rv?.radar?.past ?? [])
-      .slice(-6)
+      .slice(-10)
       .map((f) => buildSafeFrame(f, false))
       .filter((f): f is RadarFrame => f !== null),
     ...(rv?.radar?.nowcast ?? [])
-      .slice(0, 3)
+      .slice(0, 4)
       .map((f) => buildSafeFrame(f, true))
       .filter((f): f is RadarFrame => f !== null),
   ];
+
+  const rawGoesList = Array.isArray(goesJson?.['G19-ABI-FD-BAND13'])
+    ? (goesJson['G19-ABI-FD-BAND13'] as unknown[])
+    : [];
+  const cloudFrames: RadarFrame[] = rawGoesList
+    .slice(-12)
+    .map((rawTs): RadarFrame | null => {
+      const unix = parseRealEarthTimestampToUnix(rawTs);
+      const tileUrlTemplate = sanitizeRealEarthCloudTileUrl(rawTs);
+      if (unix === null || !tileUrlTemplate) return null;
+      return {
+        time: unix,
+        path: String(rawTs),
+        tileUrlTemplate,
+        isForecast: false,
+        label: formatFrameLabel(unix, false),
+      };
+    })
+    .filter((f): f is RadarFrame => f !== null);
 
   const nowIso = new Date().toISOString();
   return {
@@ -527,13 +575,19 @@ export async function fetchFallbackRadar(): Promise<RadarProductsResponse> {
     generatedAt: nowIso,
     sites: RADAR_SITES,
     frames,
+    cloudFrames,
     idigerRadar: null,
     traceability: {
-      source: 'RainViewer (modo directo)',
+      source: 'Satélite GOES-19 + RainViewer (modo directo)',
       category: 'observation',
-      observedAt: frames.length > 0 ? new Date(frames[frames.length - 1].time * 1000).toISOString() : null,
+      observedAt:
+        cloudFrames.length > 0
+          ? new Date(cloudFrames[cloudFrames.length - 1].time * 1000).toISOString()
+          : frames.length > 0
+            ? new Date(frames[frames.length - 1].time * 1000).toISOString()
+            : null,
       receivedAt: nowIso,
-      qualityFlag: frames.length > 0 ? 'valid' : 'unavailable',
+      qualityFlag: frames.length > 0 || cloudFrames.length > 0 ? 'valid' : 'unavailable',
     },
   };
 }

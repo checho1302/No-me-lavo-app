@@ -33,11 +33,18 @@ import {
   fuzzCoordinates,
   isSafeReportPhotoDataUrl,
   isValidEntityId,
+  parseRealEarthTimestampToUnix,
   sanitizeRainViewerHost,
   sanitizeRainViewerTileUrl,
+  sanitizeRealEarthCloudTileUrl,
   validateAlertRuleInput,
   validateCitizenReportInput,
 } from './src/utils/weatherLogic.ts';
+import {
+  normalizePlate,
+  validateSosAlertInput,
+  type SosAlert,
+} from './src/utils/sosLogic.ts';
 
 const PORT = Number(process.env.PORT) || 3000;
 const IS_PROD = process.env.NODE_ENV === 'production';
@@ -128,6 +135,7 @@ const STORE_PATH = path.resolve(DATA_DIR, 'store.json');
 
 interface PersistedStore {
   reports: CitizenReport[];
+  sosAlerts: SosAlert[];
   alertRules: CustomAlertRule[];
   favorites: FavoriteLocation[];
   pushTokens: Array<{ token: string; platform: string; updatedAt: string }>;
@@ -160,6 +168,7 @@ const DEFAULT_STORE: PersistedStore = {
       createdAt: new Date(Date.now() - 75 * 60_000).toISOString(),
     },
   ],
+  sosAlerts: [],
   alertRules: [
     {
       id: 'rule-seed-1',
@@ -208,6 +217,7 @@ function loadStore(): PersistedStore {
               photoDataUrl: isSafeReportPhotoDataUrl(rep?.photoDataUrl) ? rep.photoDataUrl : null,
             }))
           : DEFAULT_STORE.reports,
+        sosAlerts: Array.isArray(parsed.sosAlerts) ? parsed.sosAlerts : [],
         alertRules: Array.isArray(parsed.alertRules) ? parsed.alertRules : DEFAULT_STORE.alertRules,
         favorites: Array.isArray(parsed.favorites) ? parsed.favorites : DEFAULT_STORE.favorites,
         pushTokens: Array.isArray(parsed.pushTokens) ? parsed.pushTokens : [],
@@ -491,12 +501,53 @@ function buildOfficialAlerts(
   return alerts;
 }
 
+async function fetchGoesCloudFrames(): Promise<RadarFrame[]> {
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 4500);
+    const resp = await fetch('https://realearth.ssec.wisc.edu/api/times?products=G19-ABI-FD-BAND13', {
+      signal: controller.signal,
+    });
+    clearTimeout(timer);
+    if (!resp.ok) return [];
+    const json = (await resp.json()) as Record<string, unknown>;
+    const rawList = Array.isArray(json['G19-ABI-FD-BAND13']) ? json['G19-ABI-FD-BAND13'] : [];
+    const recent = rawList.slice(-12);
+
+    const cloudFrames: RadarFrame[] = [];
+    for (const rawTs of recent) {
+      const unix = parseRealEarthTimestampToUnix(rawTs);
+      const tileUrlTemplate = sanitizeRealEarthCloudTileUrl(rawTs);
+      if (unix === null || !tileUrlTemplate) continue;
+      const hm = new Date(unix * 1000).toLocaleTimeString('es-CO', {
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: false,
+        timeZone: 'America/Bogota',
+      });
+      cloudFrames.push({
+        time: unix,
+        path: String(rawTs),
+        tileUrlTemplate,
+        isForecast: false,
+        label: hm,
+      });
+    }
+    return cloudFrames;
+  } catch {
+    return [];
+  }
+}
+
 async function fetchRadarProducts(): Promise<RadarProductsResponse> {
   if (radarCache && Date.now() < radarCache.expiresAt) {
     return radarCache.data;
   }
 
   const receivedAt = new Date().toISOString();
+  const cloudFramesPromise = fetchGoesCloudFrames();
+  const idigerPromise = fetchIdigerRadarKmz();
+
   try {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 5000);
@@ -553,46 +604,54 @@ async function fetchRadarProducts(): Promise<RadarProductsResponse> {
         .filter((f): f is RadarFrame => f !== null),
     ];
 
-    const idigerKmz = await fetchIdigerRadarKmz();
+    const [idigerKmz, cloudFrames] = await Promise.all([idigerPromise, cloudFramesPromise]);
 
     const data: RadarProductsResponse = {
       host,
       generatedAt: json.generated ? new Date(json.generated * 1000).toISOString() : receivedAt,
       sites: RADAR_SITES,
       frames,
+      cloudFrames,
       idigerRadar: idigerKmz?.meta ?? null,
       traceability: {
         source: idigerKmz
-          ? 'Radar Meteorológico IDIGER Bogotá (SAB) + Mosaico RainViewer'
-          : 'RainViewer Global Radar Composite',
+          ? 'Radar Meteorológico IDIGER Bogotá (SAB) + Satélite GOES-19 + RainViewer'
+          : 'Satélite GOES-19 + Mosaico RainViewer',
         category: 'estimation',
         observedAt:
           idigerKmz?.meta.observedAt ??
           (frames.length ? new Date(frames[Math.max(0, past.length - 1)].time * 1000).toISOString() : null),
         receivedAt,
-        qualityFlag: idigerKmz || frames.length ? 'valid' : 'unavailable',
-        note: 'El radar estima precipitación en área mediante reflectividad (dBZ); complementa las mediciones puntuales de los 69 pluviómetros IDIGER.',
+        qualityFlag: idigerKmz || frames.length || cloudFrames.length ? 'valid' : 'unavailable',
+        note: 'El radar estima precipitación y nubosidad infrarroja satelital en tiempo real; complementa las mediciones de los pluviómetros IDIGER.',
       },
     };
     radarCache = { data, expiresAt: Date.now() + 90_000 };
     return data;
   } catch {
-    const idigerKmz = await fetchIdigerRadarKmz();
+    const [idigerKmz, cloudFrames] = await Promise.all([idigerPromise, cloudFramesPromise]);
     return {
       host: 'https://tilecache.rainviewer.com',
       generatedAt: receivedAt,
       sites: RADAR_SITES,
       frames: [],
+      cloudFrames,
       idigerRadar: idigerKmz?.meta ?? null,
       traceability: {
-        source: idigerKmz ? 'Radar Meteorológico IDIGER Bogotá (SAB)' : 'Sin conexión de radar',
+        source: idigerKmz
+          ? 'Radar Meteorológico IDIGER Bogotá (SAB)'
+          : cloudFrames.length
+            ? 'Satélite GOES-19 (Infrarrojo de nubes)'
+            : 'Sin conexión de radar',
         category: 'estimation',
         observedAt: idigerKmz?.meta.observedAt ?? null,
         receivedAt,
-        qualityFlag: idigerKmz ? 'valid' : 'unavailable',
+        qualityFlag: idigerKmz || cloudFrames.length ? 'valid' : 'unavailable',
         note: idigerKmz
           ? 'Mostrando reflectividad oficial del Radar Meteorológico IDIGER Bogotá.'
-          : 'No fue posible obtener los fotogramas de radar en este momento. Intenta actualizar nuevamente.',
+          : cloudFrames.length
+            ? 'Mostrando satélite infrarrojo GOES-19 de nubosidad.'
+            : 'No fue posible obtener los fotogramas de radar en este momento. Intenta actualizar nuevamente.',
       },
     };
   }
@@ -1094,8 +1153,16 @@ async function startServer() {
   });
 
   app.post('/api/v1/reports', requireSafeOrigin, rateLimitWrites, (req, res) => {
-    const { type, description, locality, latitude, longitude, protectLocation = true, photoDataUrl = null } =
-      req.body ?? {};
+    const {
+      type,
+      subtype = null,
+      description,
+      locality,
+      latitude,
+      longitude,
+      protectLocation = true,
+      photoDataUrl = null,
+    } = req.body ?? {};
     const check = validateCitizenReportInput({ type, description, locality, photoDataUrl });
     if (!check.valid) {
       res.status(400).json({ error: check.error });
@@ -1107,23 +1174,134 @@ async function startServer() {
       longitude: parseCoordinate(longitude, -180, 180, -74.0628),
     };
     const finalCoords = protectLocation ? fuzzCoordinates(rawCoords) : rawCoords;
+    const cleanSubtype =
+      typeof subtype === 'string' && subtype.trim().length > 0
+        ? subtype.trim().slice(0, 60)
+        : null;
 
     const newReport: CitizenReport = {
       id: `rep-${crypto.randomUUID().slice(0, 8)}`,
       type,
+      subtype: cleanSubtype,
       description: String(description).trim(),
       locality: String(locality).trim(),
       latitude: finalCoords.latitude,
       longitude: finalCoords.longitude,
       locationProtected: Boolean(protectLocation),
       photoDataUrl: isSafeReportPhotoDataUrl(photoDataUrl) ? photoDataUrl : null,
-      moderationStatus: 'en_revision',
+      moderationStatus: 'verificado',
+      confirmations: 1,
       createdAt: new Date().toISOString(),
     };
 
     store.reports = [newReport, ...store.reports].slice(0, 40);
     saveStore(store);
     res.status(201).json({ report: newReport });
+  });
+
+  app.post('/api/v1/reports/:id/confirm', requireSafeOrigin, rateLimitWrites, (req, res) => {
+    const { id } = req.params;
+    if (!isValidEntityId(id)) {
+      res.status(400).json({ error: 'Identificador de reporte inválido.' });
+      return;
+    }
+    const target = store.reports.find((r) => r.id === id);
+    if (!target) {
+      res.status(404).json({ error: 'Reporte no encontrado.' });
+      return;
+    }
+    target.confirmations = (target.confirmations ?? 1) + 1;
+    saveStore(store);
+    res.json({ report: target });
+  });
+
+  app.delete('/api/v1/reports/:id', requireSafeOrigin, rateLimitWrites, (req, res) => {
+    const { id } = req.params;
+    if (!isValidEntityId(id)) {
+      res.status(400).json({ error: 'Identificador de reporte inválido.' });
+      return;
+    }
+    const before = store.reports.length;
+    store.reports = store.reports.filter((r) => r.id !== id);
+    if (store.reports.length === before) {
+      res.status(404).json({ error: 'Reporte no encontrado.' });
+      return;
+    }
+    saveStore(store);
+    res.json({ deleted: true });
+  });
+
+  app.get('/api/v1/sos', (_req, res) => {
+    res.json({ alerts: store.sosAlerts });
+  });
+
+  app.post('/api/v1/sos', requireSafeOrigin, rateLimitWrites, (req, res) => {
+    const {
+      type,
+      locality,
+      latitude,
+      longitude,
+      description,
+      motorcycleModel = null,
+      plate = null,
+      contactPhone = null,
+    } = req.body ?? {};
+
+    const check = validateSosAlertInput({
+      type,
+      locality,
+      description,
+      motorcycleModel,
+      plate,
+      contactPhone,
+    });
+    if (!check.valid) {
+      res.status(400).json({ error: check.error });
+      return;
+    }
+
+    const cleanPlate = normalizePlate(plate);
+    const cleanModel =
+      typeof motorcycleModel === 'string' && motorcycleModel.trim().length > 0
+        ? motorcycleModel.trim().slice(0, 80)
+        : null;
+    const cleanPhone =
+      typeof contactPhone === 'string' && contactPhone.trim().length > 0
+        ? contactPhone.trim().slice(0, 24)
+        : null;
+
+    const newAlert: SosAlert = {
+      id: `sos-${crypto.randomUUID().slice(0, 8)}`,
+      type,
+      locality: String(locality).trim(),
+      latitude: parseCoordinate(latitude, -90, 90, 4.6486),
+      longitude: parseCoordinate(longitude, -180, 180, -74.0628),
+      description: String(description).trim(),
+      motorcycleModel: cleanModel,
+      plate: cleanPlate || null,
+      contactPhone: cleanPhone,
+      createdAt: new Date().toISOString(),
+    };
+
+    store.sosAlerts = [newAlert, ...store.sosAlerts].slice(0, 30);
+    saveStore(store);
+    res.status(201).json({ alert: newAlert, alerts: store.sosAlerts });
+  });
+
+  app.delete('/api/v1/sos/:id', requireSafeOrigin, rateLimitWrites, (req, res) => {
+    const { id } = req.params;
+    if (!isValidEntityId(id)) {
+      res.status(400).json({ error: 'Identificador de alerta SOS inválido.' });
+      return;
+    }
+    const before = store.sosAlerts.length;
+    store.sosAlerts = store.sosAlerts.filter((a) => a.id !== id);
+    if (store.sosAlerts.length === before) {
+      res.status(404).json({ error: 'Solicitud SOS no encontrada.' });
+      return;
+    }
+    saveStore(store);
+    res.json({ deleted: true, alerts: store.sosAlerts });
   });
 
   app.post('/api/v1/push-tokens', requireSafeOrigin, rateLimitWrites, (req, res) => {

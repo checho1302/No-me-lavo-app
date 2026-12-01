@@ -659,8 +659,8 @@ export const FullScreenWeatherMap: React.FC<FullScreenWeatherMapProps> = ({
         </div>
       )}
 
-      {/* Minimal Floating Circular & Capsule Liquid Glass Controls (Right Edge) */}
-      <div className="fixed right-3.5 sm:right-4 bottom-[86px] sm:bottom-10 z-[1100] flex flex-col gap-2.5">
+      {/* Minimal Floating Circular & Capsule Liquid Glass Controls + Yellow Quick-Report FAB (Right Edge) */}
+      <div className="fixed right-3.5 sm:right-4 bottom-[86px] sm:bottom-9 z-[1100] flex flex-col items-center gap-2.5">
         <div className="flex flex-col rounded-full liquid-glass overflow-hidden">
           <button
             type="button"

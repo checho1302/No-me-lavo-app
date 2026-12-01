@@ -4,13 +4,18 @@ import { COLOMBIA_LOCALITIES } from './data/colombiaCatalog';
 import { AlertsSheet } from './components/AlertsSheet';
 import { ForecastSheet } from './components/ForecastSheet';
 import { FullScreenWeatherMap } from './components/FullScreenWeatherMap';
-import { FunctionWheel, type WheelActionId } from './components/FunctionWheel';
+import {
+  FunctionWheel,
+  type SosQuickPreset,
+  type WheelActionId,
+} from './components/FunctionWheel';
 import { LocationSheet } from './components/LocationSheet';
 import { OfflineBanner } from './components/PWAInstallButton';
 import { ProfileSheet, type ProfileTab } from './components/ProfileSheet';
 import type { RodadaGpsStatus } from './components/PassportPlacesSection';
 import type { FuelGpsTrackingStatus } from './components/VehicleExpensesSection';
 import { ReportSheet } from './components/ReportSheet';
+import { SosSheet } from './components/SosSheet';
 import { StationDetailSheet } from './components/StationDetailSheet';
 import { StationsListSheet } from './components/StationsListSheet';
 import { WazeGoogleMap } from './components/WazeGoogleMap';
@@ -28,7 +33,9 @@ import type {
 import {
   addLocalReport,
   addLocalRule,
+  confirmLocalReport,
   deleteLocalFavorite,
+  deleteLocalReport,
   deleteLocalRule,
   fetchFallbackBogotaGeoJson,
   fetchFallbackCoreWeather,
@@ -40,6 +47,14 @@ import {
   saveLocalFavorite,
   toggleLocalRule,
 } from './utils/clientFallbackApi';
+import { getReportTypeLabel } from './utils/reportCatalog';
+import {
+  addLocalSosAlert,
+  deleteLocalSosAlert,
+  loadLocalSosAlerts,
+  type SosAlert,
+  type SosAlertType,
+} from './utils/sosLogic';
 import {
   computeGpsSpeedKmh,
   resolveLocalityLabelForGps,
@@ -124,6 +139,7 @@ export default function App() {
   const [userRuleAlerts, setUserRuleAlerts] = useState<WeatherAlert[]>([]);
   const [rules, setRules] = useState<CustomAlertRule[]>([]);
   const [reports, setReports] = useState<CitizenReport[]>([]);
+  const [sosAlerts, setSosAlerts] = useState<SosAlert[]>([]);
   const [favorites, setFavorites] = useState<FavoriteLocation[]>([]);
 
   // Minimal floating HUD & modal states
@@ -148,8 +164,12 @@ export default function App() {
   const [locationSheetOpen, setLocationSheetOpen] = useState(false);
   const [stationsSheetOpen, setStationsSheetOpen] = useState(false);
   const [forecastSheetOpen, setForecastSheetOpen] = useState(false);
+  const [sosMenuOpen, setSosMenuOpen] = useState(false);
+  const [sosSheetOpen, setSosSheetOpen] = useState(false);
+  const [sosPreset, setSosPreset] = useState<SosQuickPreset>('accidente');
   const [alertsSheetOpen, setAlertsSheetOpen] = useState(false);
   const [reportSheetOpen, setReportSheetOpen] = useState(false);
+  const [reportToast, setReportToast] = useState<string | null>(null);
   const [selectedStation, setSelectedStation] = useState<WeatherStation | null>(null);
 
   const [gpsLoading, setGpsLoading] = useState(false);
@@ -563,9 +583,10 @@ export default function App() {
 
   const fetchUserCollections = useCallback(async () => {
     try {
-      const [reportsData, favsData] = await Promise.all([
+      const [reportsData, favsData, sosData] = await Promise.all([
         fetchJsonOrNull<{ reports: CitizenReport[] }>('/api/v1/reports'),
         fetchJsonOrNull<{ favorites: FavoriteLocation[] }>('/api/v1/locations/favorites'),
+        fetchJsonOrNull<{ alerts: SosAlert[] }>('/api/v1/sos'),
       ]);
       if (reportsData) {
         setReports(reportsData.reports ?? []);
@@ -576,6 +597,11 @@ export default function App() {
         setFavorites(favsData.favorites ?? []);
       } else {
         setFavorites(getLocalFavorites());
+      }
+      if (sosData) {
+        setSosAlerts(sosData.alerts ?? []);
+      } else {
+        setSosAlerts(loadLocalSosAlerts());
       }
     } catch {
       // Keep existing state
@@ -795,6 +821,7 @@ export default function App() {
 
   const handleSubmitReport = async (payload: {
     type: CitizenReport['type'];
+    subtype?: string | null;
     description: string;
     locality: string;
     latitude: number;
@@ -809,6 +836,35 @@ export default function App() {
     });
     if (!saved) {
       setReports(addLocalReport(payload));
+    } else {
+      await fetchUserCollections();
+    }
+    const label = getReportTypeLabel(payload.type, payload.subtype);
+    setReportToast(`¡Reporte enviado! · ${label} en ${payload.locality}`);
+    window.setTimeout(() => {
+      setReportToast((prev) =>
+        prev === `¡Reporte enviado! · ${label} en ${payload.locality}` ? null : prev
+      );
+    }, 4500);
+  };
+
+  const handleConfirmReport = async (id: string) => {
+    const saved = await fetchJsonOrNull(`/api/v1/reports/${encodeURIComponent(id)}/confirm`, {
+      method: 'POST',
+    });
+    if (!saved) {
+      setReports(confirmLocalReport(id));
+      return;
+    }
+    await fetchUserCollections();
+  };
+
+  const handleDeleteReport = async (id: string) => {
+    const saved = await fetchJsonOrNull(`/api/v1/reports/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    });
+    if (!saved) {
+      setReports(deleteLocalReport(id));
       return;
     }
     await fetchUserCollections();
@@ -845,13 +901,74 @@ export default function App() {
     await fetchUserCollections();
   };
 
-  const handleWheelAction = (action: WheelActionId) => {
-    if (action === 'radar') {
-      setRadarBarOpen((prev) => !prev);
+  const handleCreateSos = async (payload: {
+    type: SosAlertType;
+    locality: string;
+    latitude: number;
+    longitude: number;
+    description: string;
+    motorcycleModel: string | null;
+    plate: string | null;
+    contactPhone: string | null;
+  }) => {
+    const saved = await fetchJsonOrNull<{ alert: SosAlert; alerts: SosAlert[] }>('/api/v1/sos', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    if (!saved) {
+      setSosAlerts(addLocalSosAlert(payload));
+    } else {
+      setSosAlerts(saved.alerts ?? []);
+    }
+    const toastMsg =
+      payload.type === 'moto_robada' && payload.plate
+        ? `Reporte de moto robada enviado · Placa ${payload.plate}`
+        : payload.type === 'varada'
+          ? `Reporte de varada enviado en ${payload.locality}`
+          : payload.type === 'accidente'
+            ? `Reporte de accidente enviado en ${payload.locality}`
+            : `Alerta SOS enviada en ${payload.locality}`;
+    setReportToast(toastMsg);
+    window.setTimeout(() => {
+      setReportToast((prev) => (prev === toastMsg ? null : prev));
+    }, 5000);
+  };
+
+  const handleDeleteSos = async (id: string) => {
+    const saved = await fetchJsonOrNull<{ deleted: boolean; alerts: SosAlert[] }>(
+      `/api/v1/sos/${encodeURIComponent(id)}`,
+      { method: 'DELETE' }
+    );
+    if (!saved) {
+      setSosAlerts(deleteLocalSosAlert(id));
       return;
     }
-    if (action === 'estaciones') {
-      setStationsSheetOpen(true);
+    setSosAlerts(saved.alerts ?? []);
+  };
+
+  const handleSelectSosQuickAction = (preset: SosQuickPreset) => {
+    setSosMenuOpen(false);
+    setSosPreset(preset);
+    setSosSheetOpen(true);
+  };
+
+  const handleCall123 = () => {
+    const msg = 'Redirigiendo llamada al 123 · Línea de emergencias';
+    setReportToast(msg);
+    window.setTimeout(() => {
+      setReportToast((prev) => (prev === msg ? null : prev));
+    }, 4500);
+  };
+
+  const handleWheelAction = (action: WheelActionId) => {
+    if (action === 'sos') {
+      setSosMenuOpen((prev) => !prev);
+      return;
+    }
+    setSosMenuOpen(false);
+    if (action === 'radar') {
+      setRadarBarOpen((prev) => !prev);
       return;
     }
     if (action === 'pronostico') {
@@ -953,6 +1070,7 @@ export default function App() {
           stations={stations}
           radar={radar}
           bogotaGeoJson={bogotaGeoJson}
+          reports={reports}
           favorites={favorites}
           theme={preferences.theme}
           radarBarOpen={radarBarOpen}
@@ -1095,14 +1213,36 @@ export default function App() {
         </div>
       )}
 
+      {/* Quick Report Confirmation Toast */}
+      {reportToast && !stampToastPlace && (
+        <div
+          role="status"
+          aria-live="polite"
+          data-testid="report-sent-toast"
+          className="fixed top-16 left-1/2 -translate-x-1/2 z-[60] max-w-[calc(100vw-28px)] px-4 py-2.5 rounded-full liquid-glass-blue text-white text-xs font-bold inline-flex items-center gap-2 shadow-xl"
+        >
+          <CheckCircle2 className="w-4 h-4 shrink-0 text-white" />
+          <span className="truncate">{reportToast}</span>
+          <button
+            type="button"
+            onClick={() => setReportToast(null)}
+            aria-label="Cerrar notificación de reporte"
+            className="w-6 h-6 rounded-full bg-white/15 flex items-center justify-center shrink-0"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+
       {/* 3. Bottom-Center Liquid Glass Dock */}
       {!routeActive && (
         <FunctionWheel
           open={wheelOpen}
           radarBarOpen={radarBarOpen}
+          sosMenuOpen={sosMenuOpen}
           activeTab={
-            stationsSheetOpen
-              ? 'estaciones'
+            sosSheetOpen
+              ? 'sos'
               : forecastSheetOpen
                 ? 'pronostico'
                 : alertsSheetOpen
@@ -1114,10 +1254,13 @@ export default function App() {
                       : null
           }
           alertCount={combinedAlerts.length}
-          rainingStationsCount={rainingStationsCount}
+          sosCount={sosAlerts.length}
           onToggleOpen={() => setWheelOpen((o) => !o)}
           onClose={() => setWheelOpen(false)}
+          onCloseSosMenu={() => setSosMenuOpen(false)}
           onSelectAction={handleWheelAction}
+          onSelectSosQuickAction={handleSelectSosQuickAction}
+          onCall123={handleCall123}
         />
       )}
 
@@ -1204,9 +1347,12 @@ export default function App() {
         open={forecastSheetOpen}
         onClose={() => setForecastSheetOpen(false)}
         forecast={forecast}
+        radar={radar}
         loading={forecastLoading}
         preferences={preferences}
         locationLabel={`${activeLocalityName}, ${activeCityName}`}
+        center={{ latitude: selectedLoc.latitude, longitude: selectedLoc.longitude }}
+        onRefreshRadar={fetchRadar}
       />
 
       <StationDetailSheet
@@ -1234,7 +1380,28 @@ export default function App() {
         reports={reports}
         localities={COLOMBIA_LOCALITIES}
         activeLocality={activeLocalityObj}
+        liveCoords={liveGps ? { lat: liveGps.lat, lng: liveGps.lng } : null}
         onSubmitReport={handleSubmitReport}
+        onConfirmReport={handleConfirmReport}
+        onDeleteReport={handleDeleteReport}
+      />
+
+      <SosSheet
+        open={sosSheetOpen}
+        section={sosPreset}
+        onClose={() => setSosSheetOpen(false)}
+        alerts={sosAlerts}
+        localities={COLOMBIA_LOCALITIES}
+        activeLocality={activeLocalityObj}
+        liveCoords={liveGps ? { lat: liveGps.lat, lng: liveGps.lng } : null}
+        defaultMotorcycle={
+          isVehicleRegistered(vehicleState.vehicle)
+            ? formatVehicleSummaryTitle(vehicleState.vehicle)
+            : ''
+        }
+        defaultPlate={vehicleState.vehicle.plate ?? ''}
+        onCreateSos={handleCreateSos}
+        onDeleteSos={handleDeleteSos}
       />
 
       <OfflineBanner />

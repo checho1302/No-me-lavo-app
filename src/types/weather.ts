@@ -232,13 +232,36 @@ export interface RadarProductsResponse {
   generatedAt: string;
   sites: RadarSite[];
   frames: RadarFrame[];
+  cloudFrames?: RadarFrame[];
   idigerRadar: IdigerRadarOverlay | null;
   traceability: TraceabilityMeta;
 }
 
+export type CitizenReportType =
+  | 'trafico'
+  | 'policia'
+  | 'accidente'
+  | 'alerta_seguridad'
+  | 'peligro'
+  | 'carril_bloqueado'
+  | 'cierre'
+  | 'error_mapa'
+  | 'animal'
+  | 'mal_tiempo'
+  | 'combustible'
+  | 'asistencia_ruta'
+  | 'lugar'
+  | 'depuracion'
+  | 'lluvia_ligera'
+  | 'lluvia_fuerte'
+  | 'granizo'
+  | 'encharcamiento'
+  | 'tormenta';
+
 export interface CitizenReport {
   id: string;
-  type: 'lluvia_ligera' | 'lluvia_fuerte' | 'granizo' | 'encharcamiento' | 'tormenta';
+  type: CitizenReportType;
+  subtype?: string | null;
   description: string;
   locality: string;
   latitude: number;
@@ -246,6 +269,7 @@ export interface CitizenReport {
   locationProtected: boolean;
   photoDataUrl: string | null;
   moderationStatus: 'en_revision' | 'verificado';
+  confirmations?: number;
   createdAt: string;
 }
 

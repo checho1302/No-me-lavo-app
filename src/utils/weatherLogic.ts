@@ -277,15 +277,55 @@ export function sanitizeRainViewerTileUrl(
   return `${safeOrigin}${trimmedPath}/256/{z}/{x}/{y}/${colorScheme}/1_1.png`;
 }
 
+const SAFE_REALEARTH_TS_RE = /^(\d{8})\.(\d{6})$/;
+
+export function parseRealEarthTimestampToUnix(rawTimestamp: unknown): number | null {
+  if (typeof rawTimestamp !== 'string') return null;
+  const match = SAFE_REALEARTH_TS_RE.exec(rawTimestamp.trim());
+  if (!match) return null;
+  const [, ymd, hms] = match;
+  const iso = `${ymd.slice(0, 4)}-${ymd.slice(4, 6)}-${ymd.slice(6, 8)}T${hms.slice(0, 2)}:${hms.slice(2, 4)}:${hms.slice(4, 6)}Z`;
+  const ms = Date.parse(iso);
+  return Number.isFinite(ms) ? Math.floor(ms / 1000) : null;
+}
+
+export function sanitizeRealEarthCloudTileUrl(rawTimestamp: unknown): string | null {
+  if (typeof rawTimestamp !== 'string') return null;
+  const match = SAFE_REALEARTH_TS_RE.exec(rawTimestamp.trim());
+  if (!match) return null;
+  const [, ymd, hms] = match;
+  return `https://realearth.ssec.wisc.edu/tiles/G19-ABI-FD-BAND13/${ymd}/${hms}/{z}/{x}/{y}.png`;
+}
+
 export function validateCitizenReportInput(input: {
   type?: unknown;
   description?: unknown;
   locality?: unknown;
   photoDataUrl?: unknown;
 }): ValidationResult {
-  const allowedTypes = ['lluvia_ligera', 'lluvia_fuerte', 'granizo', 'encharcamiento', 'tormenta'];
+  const allowedTypes = [
+    'trafico',
+    'policia',
+    'accidente',
+    'alerta_seguridad',
+    'peligro',
+    'carril_bloqueado',
+    'cierre',
+    'error_mapa',
+    'animal',
+    'mal_tiempo',
+    'combustible',
+    'asistencia_ruta',
+    'lugar',
+    'depuracion',
+    'lluvia_ligera',
+    'lluvia_fuerte',
+    'granizo',
+    'encharcamiento',
+    'tormenta',
+  ];
   if (typeof input.type !== 'string' || !allowedTypes.includes(input.type)) {
-    return { valid: false, error: 'Selecciona un tipo de fenómeno válido.' };
+    return { valid: false, error: 'Selecciona un tipo de reporte válido.' };
   }
   if (typeof input.description !== 'string') {
     return { valid: false, error: 'Describe brevemente lo que observas (mínimo 6 caracteres).' };

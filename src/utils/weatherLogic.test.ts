@@ -14,8 +14,10 @@ import {
   fuzzCoordinates,
   isSafeReportPhotoDataUrl,
   isValidEntityId,
+  parseRealEarthTimestampToUnix,
   sanitizeRainViewerHost,
   sanitizeRainViewerTileUrl,
+  sanitizeRealEarthCloudTileUrl,
   validateAlertRuleInput,
   validateCitizenReportInput,
 } from './weatherLogic';
@@ -293,3 +295,17 @@ test('security: extractZipEntries blocks path traversal names and forged-header 
   const extracted = extractZipEntries(validZip);
   assert.equal(extracted.get('doc.kml')?.toString('utf8'), '<kml><name>OK</name></kml>');
 });
+
+test('security: GOES-19 RealEarth cloud timestamp parser and tile URL sanitizer block invalid paths', () => {
+  const unix = parseRealEarthTimestampToUnix('20261201.202021');
+  assert.equal(unix, Math.floor(Date.parse('2026-12-01T20:20:21Z') / 1000));
+  assert.equal(
+    sanitizeRealEarthCloudTileUrl('20261201.202021'),
+    'https://realearth.ssec.wisc.edu/tiles/G19-ABI-FD-BAND13/20261201/202021/{z}/{x}/{y}.png'
+  );
+  assert.equal(parseRealEarthTimestampToUnix('../20261201.202021'), null);
+  assert.equal(sanitizeRealEarthCloudTileUrl('20261201/../../etc/passwd'), null);
+  assert.equal(sanitizeRealEarthCloudTileUrl('https://evil.example/tiles'), null);
+  assert.equal(sanitizeRealEarthCloudTileUrl(null), null);
+});
+
