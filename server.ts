@@ -4,6 +4,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
+import zlib from 'node:zlib';
 import {
   fetchBogotaLocalitiesGeoJson,
   fetchIdigerRadarKmz,
@@ -679,11 +680,39 @@ async function startServer() {
   const app = express();
   app.disable('x-powered-by');
 
-  // Security headers (preserve iframe embedding for preview environments)
-  app.use((_req, res, next) => {
+  // Security headers + lightweight gzip compression for JSON APIs > 2 KB
+  app.use((req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
     res.setHeader('Permissions-Policy', 'geolocation=(self), camera=(), microphone=()');
+
+    const acceptEncoding = String(req.headers['accept-encoding'] ?? '');
+    if (req.path.startsWith('/api/') && acceptEncoding.includes('gzip')) {
+      const origJson = res.json.bind(res);
+      res.json = ((body: unknown) => {
+        const serialized = JSON.stringify(body);
+        if (serialized.length > 2048) {
+          const compressed = zlib.gzipSync(Buffer.from(serialized, 'utf8'));
+          res.setHeader('Content-Type', 'application/json; charset=utf-8');
+          res.setHeader('Content-Encoding', 'gzip');
+          res.setHeader('Vary', 'Accept-Encoding');
+          return res.send(compressed);
+        }
+        return origJson(body);
+      }) as typeof res.json;
+    }
+
+    if (req.method === 'GET') {
+      if (req.path === '/api/v1/bogota/localities-geojson') {
+        res.setHeader('Cache-Control', 'public, max-age=3600, stale-while-revalidate=7200');
+      } else if (
+        req.path === '/api/v1/weather/nearby' ||
+        req.path === '/api/v1/forecasts' ||
+        req.path === '/api/v1/radar/products'
+      ) {
+        res.setHeader('Cache-Control', 'public, max-age=30, stale-while-revalidate=60');
+      }
+    }
     next();
   });
 

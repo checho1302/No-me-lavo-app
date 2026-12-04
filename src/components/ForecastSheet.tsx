@@ -75,7 +75,7 @@ export const ForecastSheet: React.FC<ForecastSheetProps> = ({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="w-full max-w-[540px] max-h-[88vh] flex flex-col rounded-t-[28px] sm:rounded-[28px] liquid-glass-sheet overflow-hidden">
+      <div className="w-full max-w-[540px] safe-sheet-shell flex flex-col rounded-t-[28px] sm:rounded-[28px] liquid-glass-sheet overflow-hidden">
         <div className="w-10 h-1.5 rounded-full bg-slate-900/20 dark:bg-white/25 mx-auto mt-3 sm:hidden" />
 
         <div className="flex items-start justify-between gap-3 px-5 pt-5 pb-3">
@@ -100,7 +100,7 @@ export const ForecastSheet: React.FC<ForecastSheetProps> = ({
           </button>
         </div>
 
-        <div className="overflow-y-auto px-5 pb-5 space-y-5">
+        <div className="overflow-y-auto safe-scroll-y px-5 pb-5 space-y-5">
           {loading || !forecast ? (
             <div className="space-y-3">
               <div className="h-36 rounded-[22px] liquid-glass-panel animate-pulse" />

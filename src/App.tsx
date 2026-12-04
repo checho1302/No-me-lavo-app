@@ -1,24 +1,44 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
 import { CheckCircle2, ChevronDown, CloudRain, Route, User, X } from 'lucide-react';
 import { COLOMBIA_LOCALITIES } from './data/colombiaCatalog';
-import { AlertsSheet } from './components/AlertsSheet';
-import { ForecastSheet } from './components/ForecastSheet';
-import { FullScreenWeatherMap } from './components/FullScreenWeatherMap';
 import {
   FunctionWheel,
   type SosQuickPreset,
   type WheelActionId,
 } from './components/FunctionWheel';
-import { LocationSheet } from './components/LocationSheet';
 import { OfflineBanner } from './components/PWAInstallButton';
-import { ProfileSheet, type ProfileTab } from './components/ProfileSheet';
+import type { ProfileTab } from './components/ProfileSheet';
 import type { RodadaGpsStatus } from './components/PassportPlacesSection';
 import type { FuelGpsTrackingStatus } from './components/VehicleExpensesSection';
-import { ReportSheet } from './components/ReportSheet';
-import { SosSheet } from './components/SosSheet';
-import { StationDetailSheet } from './components/StationDetailSheet';
-import { StationsListSheet } from './components/StationsListSheet';
 import { WazeGoogleMap } from './components/WazeGoogleMap';
+
+const AlertsSheet = lazy(() =>
+  import('./components/AlertsSheet').then((m) => ({ default: m.AlertsSheet }))
+);
+const ForecastSheet = lazy(() =>
+  import('./components/ForecastSheet').then((m) => ({ default: m.ForecastSheet }))
+);
+const FullScreenWeatherMap = lazy(() =>
+  import('./components/FullScreenWeatherMap').then((m) => ({ default: m.FullScreenWeatherMap }))
+);
+const LocationSheet = lazy(() =>
+  import('./components/LocationSheet').then((m) => ({ default: m.LocationSheet }))
+);
+const ProfileSheet = lazy(() =>
+  import('./components/ProfileSheet').then((m) => ({ default: m.ProfileSheet }))
+);
+const ReportSheet = lazy(() =>
+  import('./components/ReportSheet').then((m) => ({ default: m.ReportSheet }))
+);
+const SosSheet = lazy(() =>
+  import('./components/SosSheet').then((m) => ({ default: m.SosSheet }))
+);
+const StationDetailSheet = lazy(() =>
+  import('./components/StationDetailSheet').then((m) => ({ default: m.StationDetailSheet }))
+);
+const StationsListSheet = lazy(() =>
+  import('./components/StationsListSheet').then((m) => ({ default: m.StationsListSheet }))
+);
 import type {
   CitizenReport,
   CustomAlertRule,
@@ -637,20 +657,23 @@ export default function App() {
   useEffect(() => {
     fetchRadar();
     fetchUserCollections();
-    fetchJsonOrNull<{ type?: string }>('/api/v1/bogota/localities-geojson')
-      .then(async (data) => {
-        if (data && data.type === 'FeatureCollection') {
-          setBogotaGeoJson(data);
-          return;
-        }
-        const direct = (await fetchFallbackBogotaGeoJson()) as { type?: string } | null;
-        if (direct && direct.type === 'FeatureCollection') {
-          setBogotaGeoJson(direct);
-        }
-      })
-      .catch(() => {
-        // Ignore non-critical boundary overlay failure
-      });
+    const geoTimer = window.setTimeout(() => {
+      fetchJsonOrNull<{ type?: string }>('/api/v1/bogota/localities-geojson')
+        .then(async (data) => {
+          if (data && data.type === 'FeatureCollection') {
+            setBogotaGeoJson(data);
+            return;
+          }
+          const direct = (await fetchFallbackBogotaGeoJson()) as { type?: string } | null;
+          if (direct && direct.type === 'FeatureCollection') {
+            setBogotaGeoJson(direct);
+          }
+        })
+        .catch(() => {
+          // Ignore non-critical boundary overlay failure
+        });
+    }, 700);
+    return () => window.clearTimeout(geoTimer);
   }, [fetchRadar, fetchUserCollections]);
 
   const applyGpsCoordinates = useCallback(
@@ -1081,26 +1104,28 @@ export default function App() {
           onNavigatingChange={setIsNavigating}
         />
       ) : mapsConfigResolved || quotaExceeded ? (
-        <FullScreenWeatherMap
-          center={{
-            latitude: selectedLoc.latitude,
-            longitude: selectedLoc.longitude,
-            locality: activeLocalityName,
-            city: activeCityName,
-            isGps: selectedLoc.isGps,
-          }}
-          stations={stations}
-          radar={radar}
-          bogotaGeoJson={bogotaGeoJson}
-          favorites={favorites}
-          theme={preferences.theme}
-          radarBarOpen={radarBarOpen}
-          topOffsetForBanner={showQuotaBanner}
-          onCloseRadarBar={() => setRadarBarOpen(false)}
-          onRefreshRadar={fetchRadar}
-          onSelectStation={(st) => setSelectedStation(st)}
-          onRouteActiveChange={setRouteActive}
-        />
+        <Suspense fallback={null}>
+          <FullScreenWeatherMap
+            center={{
+              latitude: selectedLoc.latitude,
+              longitude: selectedLoc.longitude,
+              locality: activeLocalityName,
+              city: activeCityName,
+              isGps: selectedLoc.isGps,
+            }}
+            stations={stations}
+            radar={radar}
+            bogotaGeoJson={bogotaGeoJson}
+            favorites={favorites}
+            theme={preferences.theme}
+            radarBarOpen={radarBarOpen}
+            topOffsetForBanner={showQuotaBanner}
+            onCloseRadarBar={() => setRadarBarOpen(false)}
+            onRefreshRadar={fetchRadar}
+            onSelectStation={(st) => setSelectedStation(st)}
+            onRouteActiveChange={setRouteActive}
+          />
+        </Suspense>
       ) : null}
 
       {/* 2. Top Floating Minimal Header: Liquid Glass Weather Pill (Left) & Profile Circle (Right) */}
@@ -1108,7 +1133,7 @@ export default function App() {
         <header
           className={`fixed ${
             showQuotaBanner ? 'top-10' : 'top-0'
-          } left-0 right-0 z-20 px-3.5 pt-3 sm:px-4 sm:pt-3.5 flex items-start justify-between gap-3 pointer-events-none pt-safe transition-all`}
+          } left-0 right-0 z-20 safe-header-top sm:px-4 flex items-start justify-between gap-3 pointer-events-none transition-all`}
         >
           {/* Compact Liquid Glass Live Weather & Locality Pill */}
           <button
@@ -1264,145 +1289,163 @@ export default function App() {
         />
       )}
 
-      {/* 4. Simple On-Demand Modals / Bottom Sheets */}
-      <ProfileSheet
-        open={profileSheetOpen}
-        initialTab={profileInitialTab}
-        onClose={() => setProfileSheetOpen(false)}
-        preferences={preferences}
-        activeLocation={{
-          label: activeLocalityName,
-          locality: activeLocalityName,
-          city: activeCityName,
-          latitude: selectedLoc.latitude,
-          longitude: selectedLoc.longitude,
-        }}
-        liveCoords={liveGps ? { lat: liveGps.lat, lng: liveGps.lng } : null}
-        liveSpeedKmh={liveGps?.speedKmh ?? 0}
-        favorites={favorites}
-        gpsEnabled={preferences.gpsEnabled}
-        vehicleState={vehicleState}
-        onChangeVehicleState={handleVehicleStateChange}
-        fuelGpsStatus={fuelGpsStatus}
-        fuelGpsError={fuelGpsError}
-        onToggleFuelTracking={handleToggleFuelTracking}
-        onResetFuelAnchor={handleResetFuelAnchor}
-        passportState={passportState}
-        onChangePassportState={handlePassportStateChange}
-        rodadaGpsStatus={rodadaGpsStatus}
-        rodadaGpsError={rodadaGpsError}
-        onStartRodada={handleStartRodada}
-        onFinishRodada={handleFinishRodada}
-        onDeleteRodada={handleDeleteRodada}
-        onVerifyPlaceGps={handleVerifyPlaceGps}
-        onUpdatePreferences={updatePreferences}
-        onRequestGps={handleRequestGps}
-        onRevokeGps={handleRevokeGps}
-        onSaveCurrentFavorite={handleSaveCurrentFavorite}
-        onSelectFavorite={(fav) => {
-          manualOverrideRef.current = true;
-          setGpsStatus('manual');
-          setSelectedLoc({
-            label: fav.label,
-            locality: fav.locality,
-            city: fav.city,
-            latitude: fav.latitude,
-            longitude: fav.longitude,
-            isGps: false,
-          });
-        }}
-        onDeleteFavorite={handleDeleteFavorite}
-        onOpenLocations={() => setLocationSheetOpen(true)}
-      />
+      {/* 4. Lazy On-Demand Modals / Bottom Sheets (only downloaded & mounted when opened) */}
+      <Suspense fallback={null}>
+        {profileSheetOpen && (
+          <ProfileSheet
+            open={profileSheetOpen}
+            initialTab={profileInitialTab}
+            onClose={() => setProfileSheetOpen(false)}
+            preferences={preferences}
+            activeLocation={{
+              label: activeLocalityName,
+              locality: activeLocalityName,
+              city: activeCityName,
+              latitude: selectedLoc.latitude,
+              longitude: selectedLoc.longitude,
+            }}
+            liveCoords={liveGps ? { lat: liveGps.lat, lng: liveGps.lng } : null}
+            liveSpeedKmh={liveGps?.speedKmh ?? 0}
+            favorites={favorites}
+            gpsEnabled={preferences.gpsEnabled}
+            vehicleState={vehicleState}
+            onChangeVehicleState={handleVehicleStateChange}
+            fuelGpsStatus={fuelGpsStatus}
+            fuelGpsError={fuelGpsError}
+            onToggleFuelTracking={handleToggleFuelTracking}
+            onResetFuelAnchor={handleResetFuelAnchor}
+            passportState={passportState}
+            onChangePassportState={handlePassportStateChange}
+            rodadaGpsStatus={rodadaGpsStatus}
+            rodadaGpsError={rodadaGpsError}
+            onStartRodada={handleStartRodada}
+            onFinishRodada={handleFinishRodada}
+            onDeleteRodada={handleDeleteRodada}
+            onVerifyPlaceGps={handleVerifyPlaceGps}
+            onUpdatePreferences={updatePreferences}
+            onRequestGps={handleRequestGps}
+            onRevokeGps={handleRevokeGps}
+            onSaveCurrentFavorite={handleSaveCurrentFavorite}
+            onSelectFavorite={(fav) => {
+              manualOverrideRef.current = true;
+              setGpsStatus('manual');
+              setSelectedLoc({
+                label: fav.label,
+                locality: fav.locality,
+                city: fav.city,
+                latitude: fav.latitude,
+                longitude: fav.longitude,
+                isGps: false,
+              });
+            }}
+            onDeleteFavorite={handleDeleteFavorite}
+            onOpenLocations={() => setLocationSheetOpen(true)}
+          />
+        )}
 
-      <LocationSheet
-        open={locationSheetOpen}
-        onClose={() => setLocationSheetOpen(false)}
-        localities={COLOMBIA_LOCALITIES}
-        favorites={favorites}
-        activeLocalityName={activeLocalityName}
-        gpsEnabled={preferences.gpsEnabled}
-        gpsLoading={gpsLoading}
-        gpsError={gpsError}
-        onSelectLocality={(loc) => {
-          manualOverrideRef.current = !loc.isGps;
-          setGpsStatus(loc.isGps ? 'active' : 'manual');
-          setSelectedLoc({
-            ...loc,
-            isGps: Boolean(loc.isGps),
-          });
-        }}
-        onRequestGps={handleRequestGps}
-        onRevokeGps={handleRevokeGps}
-      />
+        {locationSheetOpen && (
+          <LocationSheet
+            open={locationSheetOpen}
+            onClose={() => setLocationSheetOpen(false)}
+            localities={COLOMBIA_LOCALITIES}
+            favorites={favorites}
+            activeLocalityName={activeLocalityName}
+            gpsEnabled={preferences.gpsEnabled}
+            gpsLoading={gpsLoading}
+            gpsError={gpsError}
+            onSelectLocality={(loc) => {
+              manualOverrideRef.current = !loc.isGps;
+              setGpsStatus(loc.isGps ? 'active' : 'manual');
+              setSelectedLoc({
+                ...loc,
+                isGps: Boolean(loc.isGps),
+              });
+            }}
+            onRequestGps={handleRequestGps}
+            onRevokeGps={handleRevokeGps}
+          />
+        )}
 
-      <StationsListSheet
-        open={stationsSheetOpen}
-        onClose={() => setStationsSheetOpen(false)}
-        stations={stations}
-        onSelectStation={(st) => setSelectedStation(st)}
-      />
+        {stationsSheetOpen && (
+          <StationsListSheet
+            open={stationsSheetOpen}
+            onClose={() => setStationsSheetOpen(false)}
+            stations={stations}
+            onSelectStation={(st) => setSelectedStation(st)}
+          />
+        )}
 
-      <ForecastSheet
-        open={forecastSheetOpen}
-        onClose={() => setForecastSheetOpen(false)}
-        forecast={forecast}
-        radar={radar}
-        loading={forecastLoading}
-        preferences={preferences}
-        locationLabel={`${activeLocalityName}, ${activeCityName}`}
-        center={{ latitude: selectedLoc.latitude, longitude: selectedLoc.longitude }}
-        onRefreshRadar={fetchRadar}
-      />
+        {forecastSheetOpen && (
+          <ForecastSheet
+            open={forecastSheetOpen}
+            onClose={() => setForecastSheetOpen(false)}
+            forecast={forecast}
+            radar={radar}
+            loading={forecastLoading}
+            preferences={preferences}
+            locationLabel={`${activeLocalityName}, ${activeCityName}`}
+            center={{ latitude: selectedLoc.latitude, longitude: selectedLoc.longitude }}
+            onRefreshRadar={fetchRadar}
+          />
+        )}
 
-      <StationDetailSheet
-        station={selectedStation}
-        preferences={preferences}
-        onClose={() => setSelectedStation(null)}
-      />
+        {selectedStation && (
+          <StationDetailSheet
+            station={selectedStation}
+            preferences={preferences}
+            onClose={() => setSelectedStation(null)}
+          />
+        )}
 
-      <AlertsSheet
-        open={alertsSheetOpen}
-        onClose={() => setAlertsSheetOpen(false)}
-        officialAlerts={officialAlerts}
-        userRuleAlerts={userRuleAlerts}
-        rules={rules}
-        localities={COLOMBIA_LOCALITIES}
-        defaultLocality={activeLocalityObj}
-        onCreateRule={handleCreateRule}
-        onToggleRule={handleToggleRule}
-        onDeleteRule={handleDeleteRule}
-      />
+        {alertsSheetOpen && (
+          <AlertsSheet
+            open={alertsSheetOpen}
+            onClose={() => setAlertsSheetOpen(false)}
+            officialAlerts={officialAlerts}
+            userRuleAlerts={userRuleAlerts}
+            rules={rules}
+            localities={COLOMBIA_LOCALITIES}
+            defaultLocality={activeLocalityObj}
+            onCreateRule={handleCreateRule}
+            onToggleRule={handleToggleRule}
+            onDeleteRule={handleDeleteRule}
+          />
+        )}
 
-      <ReportSheet
-        open={reportSheetOpen}
-        onClose={() => setReportSheetOpen(false)}
-        reports={reports}
-        localities={COLOMBIA_LOCALITIES}
-        activeLocality={activeLocalityObj}
-        liveCoords={liveGps ? { lat: liveGps.lat, lng: liveGps.lng } : null}
-        onSubmitReport={handleSubmitReport}
-        onConfirmReport={handleConfirmReport}
-        onDeleteReport={handleDeleteReport}
-      />
+        {reportSheetOpen && (
+          <ReportSheet
+            open={reportSheetOpen}
+            onClose={() => setReportSheetOpen(false)}
+            reports={reports}
+            localities={COLOMBIA_LOCALITIES}
+            activeLocality={activeLocalityObj}
+            liveCoords={liveGps ? { lat: liveGps.lat, lng: liveGps.lng } : null}
+            onSubmitReport={handleSubmitReport}
+            onConfirmReport={handleConfirmReport}
+            onDeleteReport={handleDeleteReport}
+          />
+        )}
 
-      <SosSheet
-        open={sosSheetOpen}
-        section={sosPreset}
-        onClose={() => setSosSheetOpen(false)}
-        alerts={sosAlerts}
-        localities={COLOMBIA_LOCALITIES}
-        activeLocality={activeLocalityObj}
-        liveCoords={liveGps ? { lat: liveGps.lat, lng: liveGps.lng } : null}
-        defaultMotorcycle={
-          isVehicleRegistered(vehicleState.vehicle)
-            ? formatVehicleSummaryTitle(vehicleState.vehicle)
-            : ''
-        }
-        defaultPlate={vehicleState.vehicle.plate ?? ''}
-        onCreateSos={handleCreateSos}
-        onDeleteSos={handleDeleteSos}
-      />
+        {sosSheetOpen && (
+          <SosSheet
+            open={sosSheetOpen}
+            section={sosPreset}
+            onClose={() => setSosSheetOpen(false)}
+            alerts={sosAlerts}
+            localities={COLOMBIA_LOCALITIES}
+            activeLocality={activeLocalityObj}
+            liveCoords={liveGps ? { lat: liveGps.lat, lng: liveGps.lng } : null}
+            defaultMotorcycle={
+              isVehicleRegistered(vehicleState.vehicle)
+                ? formatVehicleSummaryTitle(vehicleState.vehicle)
+                : ''
+            }
+            defaultPlate={vehicleState.vehicle.plate ?? ''}
+            onCreateSos={handleCreateSos}
+            onDeleteSos={handleDeleteSos}
+          />
+        )}
+      </Suspense>
 
       <OfflineBanner />
     </div>

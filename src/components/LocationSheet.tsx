@@ -57,7 +57,7 @@ export const LocationSheet: React.FC<LocationSheetProps> = ({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="w-full max-w-lg max-h-[88vh] flex flex-col rounded-t-[28px] lg:rounded-[28px] liquid-glass-sheet overflow-hidden">
+      <div className="w-full max-w-lg safe-sheet-shell flex flex-col rounded-t-[28px] lg:rounded-[28px] liquid-glass-sheet overflow-hidden">
         <div className="w-10 h-1.5 rounded-full bg-slate-900/20 dark:bg-white/25 mx-auto mt-3 lg:hidden" />
 
         <div className="flex items-center justify-between gap-3 px-5 pt-4 pb-3 border-b border-slate-900/10 dark:border-white/12">

@@ -99,7 +99,7 @@ export const AlertsSheet: React.FC<AlertsSheetProps> = ({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="w-full max-w-[520px] max-h-[88vh] flex flex-col rounded-t-[28px] sm:rounded-[28px] liquid-glass-sheet overflow-hidden">
+      <div className="w-full max-w-[520px] safe-sheet-shell flex flex-col rounded-t-[28px] sm:rounded-[28px] liquid-glass-sheet overflow-hidden">
         <div className="w-10 h-1.5 rounded-full bg-slate-900/20 dark:bg-white/25 mx-auto mt-3 sm:hidden" />
 
         <div className="flex items-start justify-between gap-3 px-5 pt-5 pb-3">

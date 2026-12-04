@@ -68,7 +68,7 @@ export const StationsListSheet: React.FC<StationsListSheetProps> = ({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="w-full max-w-[440px] max-h-[86vh] flex flex-col rounded-t-[28px] sm:rounded-[28px] liquid-glass-sheet overflow-hidden">
+      <div className="w-full max-w-[440px] safe-sheet-shell flex flex-col rounded-t-[28px] sm:rounded-[28px] liquid-glass-sheet overflow-hidden">
         <div className="w-10 h-1.5 rounded-full bg-slate-900/20 dark:bg-white/25 mx-auto mt-3 sm:hidden" />
 
         <div className="flex items-start justify-between gap-3 px-5 pt-4 pb-3">

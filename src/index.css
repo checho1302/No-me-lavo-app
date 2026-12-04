@@ -9,10 +9,19 @@
 }
 
 @layer base {
+  html, body {
+    overscroll-behavior: none;
+    -webkit-text-size-adjust: 100%;
+  }
+
   html {
     font-family: var(--font-sans);
     scroll-behavior: smooth;
     -webkit-tap-highlight-color: transparent;
+  }
+
+  button, a, [role="button"] {
+    touch-action: manipulation;
   }
 
   h1, h2, h3, h4, .font-display {
@@ -24,12 +33,78 @@
   }
 }
 
+/* Prevent iOS Safari viewport auto-zoom when focusing inputs on phones */
+@media (max-width: 767px) {
+  input:not([type="range"]):not([type="checkbox"]):not([type="radio"]),
+  select,
+  textarea {
+    font-size: max(16px, 1em);
+  }
+}
+
+/* iPhone Dynamic Island, Home Indicator & Landscape Notch safe-area utilities */
 .pb-safe {
-  padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+  padding-bottom: max(0.5rem, env(safe-area-inset-bottom, 0px));
 }
 
 .pt-safe {
-  padding-top: env(safe-area-inset-top);
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
+.safe-header-top {
+  padding-top: calc(0.75rem + env(safe-area-inset-top, 0px));
+  padding-left: calc(0.875rem + env(safe-area-inset-left, 0px));
+  padding-right: calc(0.875rem + env(safe-area-inset-right, 0px));
+}
+
+.safe-search-top {
+  top: calc(4.25rem + env(safe-area-inset-top, 0px));
+}
+
+@media (min-width: 640px) {
+  .safe-search-top {
+    top: calc(0.875rem + env(safe-area-inset-top, 0px));
+  }
+}
+
+.safe-search-top-banner {
+  top: calc(6.75rem + env(safe-area-inset-top, 0px));
+}
+
+@media (min-width: 640px) {
+  .safe-search-top-banner {
+    top: calc(3.25rem + env(safe-area-inset-top, 0px));
+  }
+}
+
+.safe-dock-bottom {
+  bottom: calc(0.75rem + env(safe-area-inset-bottom, 0px));
+}
+
+@media (min-width: 640px) {
+  .safe-dock-bottom {
+    bottom: calc(1.25rem + env(safe-area-inset-bottom, 0px));
+  }
+}
+
+.safe-controls-bottom {
+  bottom: calc(6rem + env(safe-area-inset-bottom, 0px));
+}
+
+@media (min-width: 640px) {
+  .safe-controls-bottom {
+    bottom: calc(2.25rem + env(safe-area-inset-bottom, 0px));
+  }
+}
+
+.safe-sheet-shell {
+  max-height: calc(92dvh - env(safe-area-inset-top, 0px));
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+.safe-scroll-y {
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
 }
 
 /* Custom Leaflet control styling for crisp mobile & desktop integration */

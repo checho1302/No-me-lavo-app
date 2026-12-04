@@ -79,9 +79,9 @@ export const FunctionWheel: React.FC<FunctionWheelProps> = ({
 
       <nav
         aria-label="Barra de funciones principales"
-        className={`fixed bottom-4 sm:bottom-5 left-1/2 -translate-x-1/2 ${
+        className={`fixed safe-dock-bottom left-1/2 -translate-x-1/2 ${
           sosMenuOpen ? 'z-50' : 'z-30'
-        } max-w-[calc(100vw-16px)] pb-safe pointer-events-none`}
+        } max-w-[calc(100vw-16px)] pointer-events-none`}
       >
         <div className="relative flex items-center justify-center">
           {/* 4-Circle Radial SOS Quick Menu */}
@@ -98,7 +98,7 @@ export const FunctionWheel: React.FC<FunctionWheelProps> = ({
                   type="button"
                   data-testid="sos-radial-activas"
                   onClick={() => onSelectSosQuickAction('activas')}
-                  style={{ transform: 'translate(-50%, -262px)' }}
+                  style={{ transform: 'translate(-50%, calc(-1 * clamp(244px, 31dvh, 274px)))' }}
                   className="pointer-events-auto absolute left-0 top-0 px-3.5 py-1.5 rounded-full liquid-glass text-[11px] font-bold text-red-600 dark:text-red-300 whitespace-nowrap shadow-lg hover:scale-105 active:scale-95 transition-transform"
                 >
                   Ver solicitudes SOS ({sosCount})
@@ -111,8 +111,8 @@ export const FunctionWheel: React.FC<FunctionWheelProps> = ({
                 data-testid="sos-radial-varada"
                 aria-label="Pedir ayuda por varada"
                 onClick={() => onSelectSosQuickAction('varada')}
-                style={{ transform: 'translate(-50%, -204px)' }}
-                className="pointer-events-auto absolute left-0 top-0 w-[68px] h-[68px] sm:w-[72px] sm:h-[72px] rounded-full flex flex-col items-center justify-center gap-0.5 text-white bg-gradient-to-b from-amber-400/95 to-orange-500/95 backdrop-blur-xl border border-amber-200/75 ring-2 ring-white/85 dark:ring-slate-900/90 shadow-[0_12px_28px_-4px_rgba(245,158,11,0.62)] hover:brightness-105 active:scale-95 transition-all"
+                style={{ transform: 'translate(-50%, calc(-1 * clamp(192px, 24dvh, 212px)))' }}
+                className="pointer-events-auto absolute left-0 top-0 w-[66px] h-[66px] min-[420px]:w-[70px] min-[420px]:h-[70px] sm:w-[74px] sm:h-[74px] rounded-full flex flex-col items-center justify-center gap-0.5 text-white bg-gradient-to-b from-amber-400/95 to-orange-500/95 backdrop-blur-xl border border-amber-200/75 ring-2 ring-white/85 dark:ring-slate-900/90 shadow-[0_12px_28px_-4px_rgba(245,158,11,0.62)] hover:brightness-105 active:scale-95 transition-all will-change-transform"
               >
                 <Wrench className="w-5 h-5 stroke-[2.2]" />
                 <span className="text-[10px] font-extrabold leading-none tracking-tight">
@@ -126,8 +126,11 @@ export const FunctionWheel: React.FC<FunctionWheelProps> = ({
                 data-testid="sos-radial-accidente"
                 aria-label="Reportar accidente"
                 onClick={() => onSelectSosQuickAction('accidente')}
-                style={{ transform: 'translate(calc(-50% - 104px), -74px)' }}
-                className="pointer-events-auto absolute left-0 top-0 w-[68px] h-[68px] sm:w-[72px] sm:h-[72px] rounded-full flex flex-col items-center justify-center gap-0.5 text-white bg-gradient-to-b from-orange-500/95 to-red-600/95 backdrop-blur-xl border border-orange-200/70 ring-2 ring-white/85 dark:ring-slate-900/90 shadow-[0_12px_28px_-4px_rgba(234,88,12,0.62)] hover:brightness-105 active:scale-95 transition-all"
+                style={{
+                  transform:
+                    'translate(calc(-50% - clamp(90px, 24vw, 112px)), calc(-1 * clamp(68px, 10dvh, 78px)))',
+                }}
+                className="pointer-events-auto absolute left-0 top-0 w-[66px] h-[66px] min-[420px]:w-[70px] min-[420px]:h-[70px] sm:w-[74px] sm:h-[74px] rounded-full flex flex-col items-center justify-center gap-0.5 text-white bg-gradient-to-b from-orange-500/95 to-red-600/95 backdrop-blur-xl border border-orange-200/70 ring-2 ring-white/85 dark:ring-slate-900/90 shadow-[0_12px_28px_-4px_rgba(234,88,12,0.62)] hover:brightness-105 active:scale-95 transition-all will-change-transform"
               >
                 <AlertTriangle className="w-5 h-5 stroke-[2.2]" />
                 <span className="text-[10px] font-extrabold leading-none tracking-tight">
@@ -144,8 +147,8 @@ export const FunctionWheel: React.FC<FunctionWheelProps> = ({
                   onCall123?.();
                   window.setTimeout(() => onCloseSosMenu(), 220);
                 }}
-                style={{ transform: 'translate(-50%, -114px)' }}
-                className="pointer-events-auto absolute left-0 top-0 w-[76px] h-[76px] sm:w-[80px] sm:h-[80px] rounded-full flex flex-col items-center justify-center gap-0.5 liquid-glass-red text-white ring-[3px] ring-white/95 dark:ring-slate-900/95 shadow-[0_14px_34px_-4px_rgba(239,68,68,0.75)] hover:brightness-105 active:scale-95 transition-all"
+                style={{ transform: 'translate(-50%, calc(-1 * clamp(106px, 14.5dvh, 120px)))' }}
+                className="pointer-events-auto absolute left-0 top-0 w-[74px] h-[74px] min-[420px]:w-[78px] min-[420px]:h-[78px] sm:w-[82px] sm:h-[82px] rounded-full flex flex-col items-center justify-center gap-0.5 liquid-glass-red text-white ring-[3px] ring-white/95 dark:ring-slate-900/95 shadow-[0_14px_34px_-4px_rgba(239,68,68,0.75)] hover:brightness-105 active:scale-95 transition-all will-change-transform"
               >
                 <PhoneCall className="w-5 h-5 stroke-[2.3]" />
                 <span className="text-sm font-black leading-none tracking-tight">123</span>
@@ -158,8 +161,11 @@ export const FunctionWheel: React.FC<FunctionWheelProps> = ({
                 data-testid="sos-radial-robo"
                 aria-label="Reportar moto robada"
                 onClick={() => onSelectSosQuickAction('moto_robada')}
-                style={{ transform: 'translate(calc(-50% + 104px), -74px)' }}
-                className="pointer-events-auto absolute left-0 top-0 w-[68px] h-[68px] sm:w-[72px] sm:h-[72px] rounded-full flex flex-col items-center justify-center gap-0.5 text-white bg-gradient-to-b from-rose-600/95 to-red-800/95 backdrop-blur-xl border border-rose-200/70 ring-2 ring-white/85 dark:ring-slate-900/90 shadow-[0_12px_28px_-4px_rgba(225,29,72,0.65)] hover:brightness-105 active:scale-95 transition-all"
+                style={{
+                  transform:
+                    'translate(calc(-50% + clamp(90px, 24vw, 112px)), calc(-1 * clamp(68px, 10dvh, 78px)))',
+                }}
+                className="pointer-events-auto absolute left-0 top-0 w-[66px] h-[66px] min-[420px]:w-[70px] min-[420px]:h-[70px] sm:w-[74px] sm:h-[74px] rounded-full flex flex-col items-center justify-center gap-0.5 text-white bg-gradient-to-b from-rose-600/95 to-red-800/95 backdrop-blur-xl border border-rose-200/70 ring-2 ring-white/85 dark:ring-slate-900/90 shadow-[0_12px_28px_-4px_rgba(225,29,72,0.65)] hover:brightness-105 active:scale-95 transition-all will-change-transform"
               >
                 <Bike className="w-5 h-5 stroke-[2.2]" />
                 <span className="text-[9.5px] font-extrabold leading-[1.05] text-center tracking-tight px-1">
@@ -225,7 +231,7 @@ export const FunctionWheel: React.FC<FunctionWheelProps> = ({
                   type="button"
                   onClick={() => onSelectAction(item.id)}
                   aria-pressed={item.id === 'radar' ? radarBarOpen : isActive}
-                  className={`relative flex flex-col items-center justify-center min-w-[60px] sm:min-w-[74px] px-2 sm:px-2.5 py-1.5 rounded-full transition-all duration-150 active:scale-95 ${
+                  className={`relative flex flex-col items-center justify-center min-w-[54px] min-[390px]:min-w-[60px] min-[420px]:min-w-[68px] sm:min-w-[76px] px-1.5 min-[390px]:px-2 sm:px-2.5 py-1.5 rounded-full transition-all duration-150 active:scale-95 ${
                     sosMenuOpen ? 'opacity-45' : ''
                   } ${
                     isActive

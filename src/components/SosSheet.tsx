@@ -242,7 +242,7 @@ export const SosSheet: React.FC<SosSheetProps> = ({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="w-full max-w-[500px] max-h-[90vh] flex flex-col rounded-t-[28px] sm:rounded-[28px] liquid-glass-sheet overflow-hidden">
+      <div className="w-full max-w-[500px] safe-sheet-shell flex flex-col rounded-t-[28px] sm:rounded-[28px] liquid-glass-sheet overflow-hidden">
         <div className="w-10 h-1.5 rounded-full bg-slate-900/20 dark:bg-white/25 mx-auto mt-3 sm:hidden" />
 
         {/* Dedicated Independent Header */}
@@ -277,7 +277,7 @@ export const SosSheet: React.FC<SosSheetProps> = ({
           </button>
         </div>
 
-        <div className="overflow-y-auto px-5 pb-6 space-y-4">
+        <div className="overflow-y-auto safe-scroll-y px-5 pb-6 space-y-4">
           {/* Compact 123 emergency shortcut bar inside Accidente & Moto robada */}
           {(section === 'accidente' || section === 'moto_robada') && (
             <a

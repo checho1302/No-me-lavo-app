@@ -533,8 +533,8 @@ export const FullScreenWeatherMap: React.FC<FullScreenWeatherMapProps> = ({
       {/* Top-Center Liquid Glass "¿A dónde vas?" Search Bar */}
       <div
         className={`fixed ${
-          topOffsetForBanner ? 'top-[102px] sm:top-[52px]' : 'top-[62px] sm:top-3.5'
-        } left-3.5 right-3.5 sm:left-1/2 sm:-translate-x-1/2 sm:right-auto sm:w-[320px] md:w-[375px] z-[1100] pointer-events-none pt-safe transition-all`}
+          topOffsetForBanner ? 'safe-search-top-banner' : 'safe-search-top'
+        } left-3.5 right-3.5 sm:left-1/2 sm:-translate-x-1/2 sm:right-auto sm:w-[320px] md:w-[375px] z-[1100] pointer-events-none transition-all`}
       >
         <div className="pointer-events-auto relative">
           <div className="h-11 rounded-full liquid-glass px-3.5 flex items-center gap-2.5">
@@ -659,8 +659,8 @@ export const FullScreenWeatherMap: React.FC<FullScreenWeatherMapProps> = ({
         </div>
       )}
 
-      {/* Minimal Floating Circular & Capsule Liquid Glass Controls + Yellow Quick-Report FAB (Right Edge) */}
-      <div className="fixed right-3.5 sm:right-4 bottom-[86px] sm:bottom-9 z-[1100] flex flex-col items-center gap-2.5">
+      {/* Minimal Floating Circular & Capsule Liquid Glass Controls (Right Edge) */}
+      <div className="fixed right-3.5 sm:right-4 safe-controls-bottom z-[1100] flex flex-col items-center gap-2.5">
         <div className="flex flex-col rounded-full liquid-glass overflow-hidden">
           <button
             type="button"
@@ -693,7 +693,7 @@ export const FullScreenWeatherMap: React.FC<FullScreenWeatherMapProps> = ({
 
       {/* Collapsible SAB Legend Button & Card (Bottom-Left) */}
       {!destination && (
-        <div className="fixed left-3.5 sm:left-4 bottom-[86px] sm:bottom-9 z-[1100] flex flex-col items-start gap-2 pb-safe">
+        <div className="fixed left-3.5 sm:left-4 safe-controls-bottom z-[1100] flex flex-col items-start gap-2">
           {showLegend && (
             <div className="w-56 rounded-3xl liquid-glass p-3.5 text-xs space-y-2.5">
               <div className="flex items-center justify-between gap-2">

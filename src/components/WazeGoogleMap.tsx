@@ -902,7 +902,7 @@ export const WazeGoogleMap: React.FC<WazeGoogleMapProps> = ({
 
         {/* Top-Center Frosted Pill "¿A dónde vas?" Search Bar */}
         {!isNavigating && (
-          <div className="fixed top-[62px] sm:top-3.5 left-3.5 right-3.5 sm:left-1/2 sm:-translate-x-1/2 sm:right-auto sm:w-[320px] md:w-[375px] z-20 pointer-events-none pt-safe">
+          <div className="fixed safe-search-top left-3.5 right-3.5 sm:left-1/2 sm:-translate-x-1/2 sm:right-auto sm:w-[320px] md:w-[375px] z-20 pointer-events-none">
             <DestinationSearchBar
               destination={destination}
               originCenter={currentUserPoint}
@@ -923,7 +923,7 @@ export const WazeGoogleMap: React.FC<WazeGoogleMapProps> = ({
 
         {/* Liquid Glass Active Turn-by-Turn Top Card + "Luego" Next-Turn Sub-Pill */}
         {isNavigating && activeRoute && (
-          <div className="fixed top-3 left-3 right-3 sm:left-1/2 sm:-translate-x-1/2 sm:w-[440px] z-30 pointer-events-none pt-safe">
+          <div className="fixed top-0 left-0 right-0 sm:left-1/2 sm:-translate-x-1/2 sm:w-[440px] z-30 pointer-events-none safe-header-top">
             {/* Primary Liquid Glass Turn Card (matching reference Liquid Glass UI) */}
             <div className="pointer-events-auto rounded-[28px] liquid-glass px-4 py-3.5 text-slate-900 dark:text-white">
               <div className="flex items-start gap-3">
@@ -1062,14 +1062,14 @@ export const WazeGoogleMap: React.FC<WazeGoogleMapProps> = ({
           </div>
         )}
 
-        {/* Right Edge Minimal Circular & Capsule Liquid Glass Map Controls + Yellow Quick-Report FAB */}
+        {/* Right Edge Minimal Circular & Capsule Liquid Glass Map Controls */}
         <div
           className={`fixed right-3.5 sm:right-4 z-20 flex flex-col items-center gap-2.5 transition-all ${
             destination
               ? isNavigating
                 ? 'bottom-[138px] sm:bottom-36'
                 : 'bottom-[332px] sm:bottom-72'
-              : 'bottom-[86px] sm:bottom-9'
+              : 'safe-controls-bottom'
           }`}
         >
           {activeRoute && (
@@ -1148,7 +1148,7 @@ export const WazeGoogleMap: React.FC<WazeGoogleMapProps> = ({
 
         {/* Bottom-Left Compact Liquid Glass "Escala" Pill & Legend Popover */}
         {!destination && (
-          <div className="fixed left-3.5 sm:left-4 bottom-[86px] sm:bottom-9 z-20 flex flex-col items-start gap-2 pb-safe">
+          <div className="fixed left-3.5 sm:left-4 safe-controls-bottom z-20 flex flex-col items-start gap-2">
             {showLegend && (
               <div className="w-56 rounded-3xl liquid-glass p-3.5 text-xs space-y-2.5">
                 <div className="flex items-center justify-between gap-2">
