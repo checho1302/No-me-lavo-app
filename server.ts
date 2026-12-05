@@ -10,6 +10,47 @@ import {
   fetchIdigerRadarKmz,
   fetchLiveSabBogotaStations,
 } from './server/sabIngestion.ts';
+import {
+  getAuthorizedProvidersDirectory,
+  lookupSoatByPlate,
+  requestAuthorizedCheckout,
+  requestSoatQuotes,
+} from './server/insuranceProviders.ts';
+import {
+  getOfficialMobilityDirectory,
+  lookupOfficialFines,
+  requestAuthorizedCourseScheduling,
+} from './server/finesProviders.ts';
+import {
+  evaluatePicoOnServer,
+  getPicoYPlacaDirectory,
+  isValidPicoCityCode,
+  resolveColombianCityByCoords,
+} from './server/picoYPlacaProviders.ts';
+import {
+  deleteAuthorizedVehicle,
+  executeIntegralVehicleLookup,
+  getAuditLogsForOwner,
+  getAuthorizedVehicleById,
+  getGlobalProvidersStatusReport,
+  listOwnerNotifications,
+  listOwnerVehicles,
+  markOwnerNotificationRead,
+  purgeOwnerPersonalData,
+  refreshAuthorizedVehicle,
+  runVehicleMonitoringCycle,
+  startVehicleMonitoringWorker,
+  syncOwnerVerifiedOfficialData,
+} from './server/vehicleLookupEngine.ts';
+import {
+  checkVehicleLookupRateLimit,
+  resolveCallerIdentity,
+  type VerifiedCallerIdentity,
+} from './server/vehicleSecurity.ts';
+import type {
+  ColombianDocumentType,
+  IntegralVehicleCategory,
+} from './src/utils/vehicleLookupLogic.ts';
 import { COLOMBIA_LOCALITIES, RADAR_SITES, STATION_CATALOG } from './src/data/colombiaCatalog.ts';
 import type {
   CitizenReport,
@@ -1408,6 +1449,543 @@ async function startServer() {
     saveStore(store);
     res.json({ deleted: true });
   });
+
+  app.get('/api/v1/vehicles/sources', (_req, res) => {
+    res.json({
+      country: 'CO',
+      policy: 'official_sources_only',
+      note: 'No Me Lavo no inventa datos vehiculares. Consulta directamente en las fuentes oficiales autorizadas y registra los datos verificados en tu garaje.',
+      sources: [
+        {
+          id: 'runt',
+          name: 'RUNT · Registro Único Nacional de Tránsito',
+          url: 'https://www.runt.gov.co/consultaCiudadana/',
+          covers: ['ficha_tecnica', 'soat', 'rtm'],
+        },
+        {
+          id: 'simit',
+          name: 'SIMIT · Federación Colombiana de Municipios',
+          url: 'https://www.fcm.org.co/simit/#/home-public',
+          covers: ['multas', 'comparendos'],
+        },
+        {
+          id: 'hacienda_bogota',
+          name: 'Secretaría Distrital de Hacienda (Bogotá)',
+          url: 'https://www.haciendabogota.gov.co/',
+          covers: ['impuestos'],
+        },
+        {
+          id: 'movilidad_bogota',
+          name: 'Secretaría Distrital de Movilidad (Bogotá)',
+          url: 'https://www.movilidadbogota.gov.co/',
+          covers: ['pico_y_placa'],
+        },
+      ],
+    });
+  });
+
+  app.get('/api/v1/insurance/providers', (_req, res) => {
+    res.json(getAuthorizedProvidersDirectory());
+  });
+
+  app.post('/api/v1/insurance/soat/lookup', requireSafeOrigin, rateLimitWrites, async (req, res) => {
+    const rawPlate = typeof req.body?.plate === 'string' ? req.body.plate : '';
+    const result = await lookupSoatByPlate(rawPlate);
+    if (result.status === 'invalid_plate') {
+      res.status(400).json(result);
+      return;
+    }
+    res.json(result);
+  });
+
+  app.post('/api/v1/insurance/soat/quote', requireSafeOrigin, rateLimitWrites, (req, res) => {
+    const rawPlate = typeof req.body?.plate === 'string' ? req.body.plate : '';
+    const vehicleType = req.body?.vehicleType === 'moto' ? 'moto' : 'carro';
+    const rawCc = Number(req.body?.displacementCc);
+    const displacementCc = Number.isFinite(rawCc) && rawCc > 0 && rawCc <= 10000 ? Math.round(rawCc) : null;
+    const vehicleClass = typeof req.body?.vehicleClass === 'string' ? req.body.vehicleClass.slice(0, 40) : undefined;
+
+    const result = requestSoatQuotes({
+      plate: rawPlate,
+      vehicleType,
+      displacementCc,
+      vehicleClass,
+    });
+    if (!result.ok) {
+      res.status(400).json(result);
+      return;
+    }
+    res.json(result);
+  });
+
+  app.post('/api/v1/insurance/orders/checkout', requireSafeOrigin, rateLimitWrites, (req, res) => {
+    const rawPlate = typeof req.body?.plate === 'string' ? req.body.plate : '';
+    const providerId = typeof req.body?.providerId === 'string' ? req.body.providerId : '';
+    const product = req.body?.product === 'todo_riesgo' ? 'todo_riesgo' : 'soat';
+
+    const result = requestAuthorizedCheckout({
+      plate: rawPlate,
+      providerId,
+      product,
+    });
+    if (!result.ok) {
+      res.status(400).json(result);
+      return;
+    }
+    res.json(result);
+  });
+
+  app.get('/api/v1/fines/authorities', (_req, res) => {
+    res.json(getOfficialMobilityDirectory());
+  });
+
+  app.post('/api/v1/fines/lookup', requireSafeOrigin, rateLimitWrites, async (req, res) => {
+    const queryMode = req.body?.queryMode === 'document' ? 'document' : 'plate';
+    const plate = typeof req.body?.plate === 'string' ? req.body.plate : '';
+    const documentType = typeof req.body?.documentType === 'string' ? req.body.documentType : 'CC';
+    const documentNumber = typeof req.body?.documentNumber === 'string' ? req.body.documentNumber : '';
+    const cityCode = typeof req.body?.cityCode === 'string' ? req.body.cityCode : 'bogota';
+
+    const result = await lookupOfficialFines({
+      queryMode,
+      plate,
+      documentType,
+      documentNumber,
+      cityCode,
+    });
+    if (!result.ok && result.status === 'invalid_request') {
+      res.status(400).json(result);
+      return;
+    }
+    res.json(result);
+  });
+
+  app.get('/api/v1/fines/courses/providers', (_req, res) => {
+    const dir = getOfficialMobilityDirectory();
+    res.json({
+      country: dir.country,
+      policy: dir.policy,
+      courseProviders: dir.courseProviders,
+    });
+  });
+
+  app.post('/api/v1/fines/courses/schedule', requireSafeOrigin, rateLimitWrites, (req, res) => {
+    const providerId = typeof req.body?.providerId === 'string' ? req.body.providerId : '';
+    const plate = typeof req.body?.plate === 'string' ? req.body.plate : '';
+    const comparendoNumber =
+      typeof req.body?.comparendoNumber === 'string' ? req.body.comparendoNumber : '';
+    const preferredModality = req.body?.preferredModality === 'virtual' ? 'virtual' : 'presencial';
+
+    const result = requestAuthorizedCourseScheduling({
+      providerId,
+      plate,
+      comparendoNumber,
+      preferredModality,
+    });
+    if (!result.ok) {
+      res.status(400).json(result);
+      return;
+    }
+    res.json(result);
+  });
+
+  app.get('/api/v1/pico-y-placa/cities', (_req, res) => {
+    res.json(getPicoYPlacaDirectory());
+  });
+
+  app.get('/api/v1/pico-y-placa/locate', (req, res) => {
+    const lat = Number(req.query.lat);
+    const lng = Number(req.query.lng);
+    const resolved = resolveColombianCityByCoords(lat, lng);
+    if (!resolved.ok) {
+      res.status(400).json({ error: resolved.error });
+      return;
+    }
+    res.json(resolved.match);
+  });
+
+  app.post('/api/v1/pico-y-placa/evaluate', requireSafeOrigin, rateLimitWrites, (req, res) => {
+    const plate = typeof req.body?.plate === 'string' ? req.body.plate : '';
+    const vehicleType = req.body?.vehicleType === 'moto' ? 'moto' : 'carro';
+    const powertrain =
+      req.body?.powertrain === 'electrico' || req.body?.powertrain === 'hibrido'
+        ? req.body.powertrain
+        : 'combustion';
+    const cityCode = isValidPicoCityCode(req.body?.cityCode) ? req.body.cityCode : 'bogota';
+    const dateIso = typeof req.body?.date === 'string' ? req.body.date : null;
+
+    const result = evaluatePicoOnServer({
+      plate,
+      vehicleType,
+      powertrain,
+      cityCode,
+      dateIso,
+    });
+    if (!result.ok) {
+      res.status(400).json(result);
+      return;
+    }
+    res.json(result);
+  });
+
+  // ============================================================================
+  // INTEGRAL VEHICLE CONSULTATION API (R5-Inspired, Ley 1581 Compliant)
+  // ============================================================================
+  type AuthedVehicleRequest = express.Request & {
+    vehicleCaller?: VerifiedCallerIdentity;
+  };
+
+  async function requireVehicleCaller(
+    req: AuthedVehicleRequest,
+    res: express.Response,
+    next: express.NextFunction
+  ): Promise<void> {
+    const identity = await resolveCallerIdentity(req);
+    if (!identity) {
+      res.status(401).json({
+        error:
+          'Autenticación o sesión segura requerida para consultar información vehicular (Ley 1581 de 2012).',
+      });
+      return;
+    }
+    req.vehicleCaller = identity;
+    next();
+  }
+
+  function resolveAuthorizedDossierOrRespond(
+    req: AuthedVehicleRequest,
+    res: express.Response
+  ): ReturnType<typeof getAuthorizedVehicleById>['dossier'] {
+    const vehicleId = String(req.params.id ?? '').trim();
+    if (!isValidEntityId(vehicleId)) {
+      res.status(400).json({ error: 'Identificador de vehículo inválido.' });
+      return null;
+    }
+    const ownerId = req.vehicleCaller?.ownerId;
+    if (!ownerId) {
+      res.status(401).json({ error: 'Sesión no autorizada.' });
+      return null;
+    }
+    const lookup = getAuthorizedVehicleById(ownerId, vehicleId);
+    if (!lookup.found) {
+      res.status(404).json({ error: 'Vehículo no encontrado.' });
+      return null;
+    }
+    if (!lookup.authorized || !lookup.dossier) {
+      res.status(403).json({ error: 'No tienes autorización para consultar este vehículo.' });
+      return null;
+    }
+    return lookup.dossier;
+  }
+
+  // Public transparency report: operational vs pending integrations
+  app.get('/api/vehicles/providers/status', (_req, res) => {
+    res.json(getGlobalProvidersStatusReport());
+  });
+
+  // Owner-scoped automatic monitoring notifications & audit logs
+  app.get('/api/vehicles/monitoring/notifications', requireVehicleCaller, (req: AuthedVehicleRequest, res) => {
+    const ownerId = req.vehicleCaller!.ownerId;
+    res.json({
+      ...listOwnerNotifications(ownerId),
+      auditLogs: getAuditLogsForOwner(ownerId),
+    });
+  });
+
+  app.post(
+    '/api/vehicles/monitoring/run',
+    requireSafeOrigin,
+    rateLimitWrites,
+    requireVehicleCaller,
+    (req: AuthedVehicleRequest, res) => {
+      const ownerId = req.vehicleCaller!.ownerId;
+      const summary = runVehicleMonitoringCycle(new Date());
+      res.json({
+        summary,
+        ...listOwnerNotifications(ownerId),
+      });
+    }
+  );
+
+  app.patch(
+    '/api/vehicles/monitoring/notifications/:notifId/read',
+    requireSafeOrigin,
+    rateLimitWrites,
+    requireVehicleCaller,
+    (req: AuthedVehicleRequest, res) => {
+      const notifId = String(req.params.notifId ?? '').trim();
+      if (!isValidEntityId(notifId)) {
+        res.status(400).json({ error: 'Identificador de notificación inválido.' });
+        return;
+      }
+      const updated = markOwnerNotificationRead(req.vehicleCaller!.ownerId, notifId);
+      if (!updated) {
+        res.status(404).json({ error: 'Notificación no encontrada.' });
+        return;
+      }
+      res.json({ ok: true });
+    }
+  );
+
+  // Ley 1581 de 2012 Right to Erasure
+  app.delete(
+    '/api/vehicles/privacy/purge',
+    requireSafeOrigin,
+    rateLimitWrites,
+    requireVehicleCaller,
+    (req: AuthedVehicleRequest, res) => {
+      const result = purgeOwnerPersonalData(req.vehicleCaller!.ownerId);
+      res.json({
+        ok: true,
+        policy: 'ley_1581_erasure_completed',
+        ...result,
+      });
+    }
+  );
+
+  // Main Integral Lookup: plate + owner document type/number + consents
+  app.post(
+    '/api/vehicles/lookup',
+    requireSafeOrigin,
+    requireVehicleCaller,
+    async (req: AuthedVehicleRequest, res) => {
+      const ownerId = req.vehicleCaller!.ownerId;
+      const rateKey = `${ownerId}:${req.ip ?? 'local'}`;
+      const limitCheck = checkVehicleLookupRateLimit(rateKey);
+      if (!limitCheck.allowed) {
+        res.setHeader('Retry-After', String(limitCheck.retryAfterSeconds));
+        res.status(429).json({
+          error: `Límite de consultas vehiculares alcanzado para prevenir enumeración. Intenta nuevamente en ${limitCheck.retryAfterSeconds} segundos.`,
+          retryAfterSeconds: limitCheck.retryAfterSeconds,
+        });
+        return;
+      }
+
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const allowedCategories = new Set<IntegralVehicleCategory>([
+        'carro',
+        'camioneta',
+        'moto',
+        'electrico',
+        'hibrido',
+        'comercial',
+      ]);
+      const rawCategory = typeof body.vehicleCategory === 'string' ? body.vehicleCategory : 'carro';
+      const normalizedRaw = rawCategory === 'motocicleta' ? 'moto' : rawCategory;
+      const vehicleCategory: IntegralVehicleCategory = allowedCategories.has(
+        normalizedRaw as IntegralVehicleCategory
+      )
+        ? (normalizedRaw as IntegralVehicleCategory)
+        : 'carro';
+
+      const result = await executeIntegralVehicleLookup({
+        ownerId,
+        plate: typeof body.plate === 'string' ? body.plate : '',
+        documentType: (typeof body.documentType === 'string'
+          ? body.documentType
+          : 'CC') as ColombianDocumentType,
+        documentNumber: typeof body.documentNumber === 'string' ? body.documentNumber : '',
+        vehicleCategory,
+        cityCode: isValidPicoCityCode(body.cityCode) ? body.cityCode : 'bogota',
+        dataTreatmentAuthorized: body.dataTreatmentAuthorized === true,
+        ownerQueryAuthorized: body.ownerQueryAuthorized === true,
+      });
+
+      if (!result.ok) {
+        res.status(result.statusCode).json({
+          error: result.error,
+          fieldErrors: result.fieldErrors ?? {},
+        });
+        return;
+      }
+
+      res.status(result.cached ? 200 : 201).json({
+        cached: result.cached,
+        remainingQuota: limitCheck.remaining,
+        vehicle: result.dossier,
+      });
+    }
+  );
+
+  // List authorized owner vehicles
+  app.get('/api/vehicles', requireVehicleCaller, (req: AuthedVehicleRequest, res) => {
+    const vehicles = listOwnerVehicles(req.vehicleCaller!.ownerId);
+    res.json({
+      count: vehicles.length,
+      authMethod: req.vehicleCaller!.authMethod,
+      vehicles,
+    });
+  });
+
+  // Get full vehicle dossier by ID
+  app.get('/api/vehicles/:id', requireVehicleCaller, (req: AuthedVehicleRequest, res) => {
+    const dossier = resolveAuthorizedDossierOrRespond(req, res);
+    if (!dossier) return;
+    res.json({ vehicle: dossier });
+  });
+
+  // Domain-specific endpoints (SOAT, Tecnomecánica, Fines, Taxes, History, Restrictions)
+  app.get('/api/vehicles/:id/soat', requireVehicleCaller, (req: AuthedVehicleRequest, res) => {
+    const dossier = resolveAuthorizedDossierOrRespond(req, res);
+    if (!dossier) return;
+    res.json({
+      vehicleId: dossier.id,
+      plate: dossier.plate,
+      lastUpdatedAt: dossier.soat.lastUpdatedAt,
+      soat: dossier.soat,
+    });
+  });
+
+  app.get(
+    '/api/vehicles/:id/tecnomecanica',
+    requireVehicleCaller,
+    (req: AuthedVehicleRequest, res) => {
+      const dossier = resolveAuthorizedDossierOrRespond(req, res);
+      if (!dossier) return;
+      res.json({
+        vehicleId: dossier.id,
+        plate: dossier.plate,
+        lastUpdatedAt: dossier.tecnomecanica.lastUpdatedAt,
+        tecnomecanica: dossier.tecnomecanica,
+      });
+    }
+  );
+
+  app.get('/api/vehicles/:id/fines', requireVehicleCaller, (req: AuthedVehicleRequest, res) => {
+    const dossier = resolveAuthorizedDossierOrRespond(req, res);
+    if (!dossier) return;
+    res.json({
+      vehicleId: dossier.id,
+      plate: dossier.plate,
+      lastUpdatedAt: dossier.fines.lastUpdatedAt,
+      fines: dossier.fines,
+    });
+  });
+
+  app.get('/api/vehicles/:id/taxes', requireVehicleCaller, (req: AuthedVehicleRequest, res) => {
+    const dossier = resolveAuthorizedDossierOrRespond(req, res);
+    if (!dossier) return;
+    res.json({
+      vehicleId: dossier.id,
+      plate: dossier.plate,
+      lastUpdatedAt: dossier.taxes.lastUpdatedAt,
+      taxes: dossier.taxes,
+    });
+  });
+
+  app.get('/api/vehicles/:id/history', requireVehicleCaller, (req: AuthedVehicleRequest, res) => {
+    const dossier = resolveAuthorizedDossierOrRespond(req, res);
+    if (!dossier) return;
+    res.json({
+      vehicleId: dossier.id,
+      plate: dossier.plate,
+      lastUpdatedAt: dossier.history.lastUpdatedAt,
+      history: dossier.history,
+    });
+  });
+
+  app.get(
+    '/api/vehicles/:id/restrictions',
+    requireVehicleCaller,
+    (req: AuthedVehicleRequest, res) => {
+      const dossier = resolveAuthorizedDossierOrRespond(req, res);
+      if (!dossier) return;
+      res.json({
+        vehicleId: dossier.id,
+        plate: dossier.plate,
+        lastUpdatedAt: dossier.restrictions.lastUpdatedAt,
+        restrictions: dossier.restrictions,
+      });
+    }
+  );
+
+  // Manual global or per-source refresh
+  app.post(
+    '/api/vehicles/:id/refresh',
+    requireSafeOrigin,
+    rateLimitWrites,
+    requireVehicleCaller,
+    async (req: AuthedVehicleRequest, res) => {
+      const vehicleId = String(req.params.id ?? '').trim();
+      if (!isValidEntityId(vehicleId)) {
+        res.status(400).json({ error: 'Identificador de vehículo inválido.' });
+        return;
+      }
+      const source =
+        typeof req.query.source === 'string'
+          ? req.query.source
+          : typeof req.body?.source === 'string'
+            ? req.body.source
+            : 'all';
+
+      const result = await refreshAuthorizedVehicle({
+        ownerId: req.vehicleCaller!.ownerId,
+        vehicleId,
+        source,
+      });
+      if (!result.ok) {
+        res.status(result.statusCode).json({ error: result.error });
+        return;
+      }
+      res.json({
+        refreshedSources: result.refreshedSources,
+        vehicle: result.dossier,
+      });
+    }
+  );
+
+  // Owner-verified official data synchronization (triggers real change detection & 30/15/7/3/1d alerts)
+  app.patch(
+    '/api/vehicles/:id/verified-data',
+    requireSafeOrigin,
+    rateLimitWrites,
+    requireVehicleCaller,
+    (req: AuthedVehicleRequest, res) => {
+      const vehicleId = String(req.params.id ?? '').trim();
+      if (!isValidEntityId(vehicleId)) {
+        res.status(400).json({ error: 'Identificador de vehículo inválido.' });
+        return;
+      }
+      const patch = (req.body ?? {}) as Parameters<typeof syncOwnerVerifiedOfficialData>[0]['patch'];
+      const result = syncOwnerVerifiedOfficialData({
+        ownerId: req.vehicleCaller!.ownerId,
+        vehicleId,
+        patch,
+      });
+      if (!result.ok) {
+        res.status(result.statusCode).json({ error: result.error });
+        return;
+      }
+      res.json({
+        changesDetected: result.changesDetected,
+        vehicle: result.dossier,
+      });
+    }
+  );
+
+  // Delete single authorized vehicle dossier
+  app.delete(
+    '/api/vehicles/:id',
+    requireSafeOrigin,
+    rateLimitWrites,
+    requireVehicleCaller,
+    (req: AuthedVehicleRequest, res) => {
+      const vehicleId = String(req.params.id ?? '').trim();
+      if (!isValidEntityId(vehicleId)) {
+        res.status(400).json({ error: 'Identificador de vehículo inválido.' });
+        return;
+      }
+      const result = deleteAuthorizedVehicle(req.vehicleCaller!.ownerId, vehicleId);
+      if (!result.ok) {
+        res.status(result.statusCode).json({ error: result.error });
+        return;
+      }
+      res.json({ ok: true, deleted: true });
+    }
+  );
+
+  // Start background automatic monitoring worker (runs independently of open client tabs)
+  startVehicleMonitoringWorker();
 
   const httpServer = http.createServer(app);
 

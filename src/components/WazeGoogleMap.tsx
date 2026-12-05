@@ -902,7 +902,7 @@ export const WazeGoogleMap: React.FC<WazeGoogleMapProps> = ({
 
         {/* Top-Center Frosted Pill "¿A dónde vas?" Search Bar */}
         {!isNavigating && (
-          <div className="fixed safe-search-top left-3.5 right-3.5 sm:left-1/2 sm:-translate-x-1/2 sm:right-auto sm:w-[320px] md:w-[375px] z-20 pointer-events-none">
+          <div className="fixed safe-search-top left-3.5 right-3.5 sm:left-1/2 lg:left-[calc(50%+122px)] sm:-translate-x-1/2 sm:right-auto sm:w-[320px] md:w-[375px] z-20 pointer-events-none">
             <DestinationSearchBar
               destination={destination}
               originCenter={currentUserPoint}
@@ -1148,7 +1148,7 @@ export const WazeGoogleMap: React.FC<WazeGoogleMapProps> = ({
 
         {/* Bottom-Left Compact Liquid Glass "Escala" Pill & Legend Popover */}
         {!destination && (
-          <div className="fixed left-3.5 sm:left-4 safe-controls-bottom z-20 flex flex-col items-start gap-2">
+          <div className="fixed left-3.5 sm:left-4 lg:left-[260px] safe-controls-bottom z-20 flex flex-col items-start gap-2">
             {showLegend && (
               <div className="w-56 rounded-3xl liquid-glass p-3.5 text-xs space-y-2.5">
                 <div className="flex items-center justify-between gap-2">

@@ -1,0 +1,257 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated user account, Ley 1581 privacy preferences, and vehicular notification settings (never stores raw Colombian cédula).",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "city": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 40
+        },
+        "habeasDataAccepted": {
+          "type": "boolean"
+        },
+        "reminderLeadDays": {
+          "type": "array",
+          "description": "Configured reminder offsets in days (subset of [30, 15, 7, 3, 1])."
+        },
+        "pushEnabled": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "displayName",
+        "city",
+        "habeasDataAccepted",
+        "reminderLeadDays",
+        "pushEnabled",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "UserVehicle": {
+      "title": "UserVehicle",
+      "description": "Authorized vehicle registered in the user's virtual garage with masked identifiers and source-traced obligations.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "plate": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 6,
+          "pattern": "^[A-Z]{3}[0-9]{2}[A-Z0-9]?$"
+        },
+        "vehicleClass": {
+          "type": "string",
+          "enum": ["carro", "camioneta", "moto", "electrico", "hibrido", "comercial"]
+        },
+        "cityCode": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 32
+        },
+        "maskedOwnerDoc": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "isPrimary": {
+          "type": "boolean"
+        },
+        "brand": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "model": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "soatExpiryDate": {
+          "type": "string",
+          "maxLength": 10
+        },
+        "rtmExpiryDate": {
+          "type": "string",
+          "maxLength": 10
+        },
+        "lastLookupAt": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "plate",
+        "vehicleClass",
+        "cityCode",
+        "isPrimary",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "VehicleNotification": {
+      "title": "VehicleNotification",
+      "description": "Deduplicated vehicular obligation, monitoring change, or Pico y Placa alert for the owner.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "vehicleId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "category": {
+          "type": "string",
+          "enum": [
+            "soat_expiry",
+            "rtm_expiry",
+            "new_fines",
+            "fines_discount",
+            "pico_y_placa",
+            "vehicle_taxes",
+            "document_change",
+            "preventive_maintenance"
+          ]
+        },
+        "dedupeKey": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 120
+        },
+        "title": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "body": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 400
+        },
+        "severity": {
+          "type": "string",
+          "enum": ["green", "yellow", "red", "gray"]
+        },
+        "read": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "vehicleId",
+        "category",
+        "dedupeKey",
+        "title",
+        "body",
+        "severity",
+        "read",
+        "createdAt"
+      ]
+    },
+    "VehicleLookupAudit": {
+      "title": "VehicleLookupAudit",
+      "description": "Ley 1581 privacy-safe audit record of vehicular lookup (never stores raw document numbers).",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "maskedPlate": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 16
+        },
+        "maskedOwnerDoc": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 32
+        },
+        "sourcesCount": {
+          "type": "number"
+        },
+        "consentVersion": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 32
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "maskedPlate",
+        "maskedOwnerDoc",
+        "sourcesCount",
+        "consentVersion",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user profile, Ley 1581 consent state, and notification lead-day preferences."
+    },
+    "/users/{userId}/vehicles/{vehicleId}": {
+      "schema": { "$ref": "#/entities/UserVehicle" },
+      "description": "User's registered vehicles with source-verified obligation dates and masked identifiers."
+    },
+    "/users/{userId}/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/VehicleNotification" },
+      "description": "Deduplicated vehicular alerts and change-detection notifications."
+    },
+    "/users/{userId}/lookupAudits/{auditId}": {
+      "schema": { "$ref": "#/entities/VehicleLookupAudit" },
+      "description": "Privacy-safe audit trail of integral vehicle lookups without raw PII."
+    }
+  }
+}

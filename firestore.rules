@@ -1,0 +1,257 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 1: Global Deny-All Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Reusable Hardened Primitives ---
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isVerifiedUser() &&
+        request.auth.token.email == 'sergiostevenrodriguezleon@gmail.com';
+    }
+
+    function parentUserExists(userId) {
+      return exists(/databases/$(database)/documents/users/$(userId)) &&
+        get(/databases/$(database)/documents/users/$(userId)).data.ownerId == userId;
+    }
+
+    // --- Standalone Validation Blueprints (Synced Verbatim with firebase-blueprint.json) ---
+    function isValidLeadDaysList(days) {
+      return days is list &&
+        days.size() >= 1 &&
+        days.size() <= 5 &&
+        days.hasOnly([30, 15, 7, 3, 1]);
+    }
+
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'displayName', 'city', 'habeasDataAccepted',
+          'reminderLeadDays', 'pushEnabled', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId', 'displayName', 'city', 'habeasDataAccepted',
+          'reminderLeadDays', 'pushEnabled', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.ownerId) &&
+        data.ownerId == userId &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
+        data.city is string && data.city.size() >= 2 && data.city.size() <= 40 &&
+        data.habeasDataAccepted is bool &&
+        isValidLeadDaysList(data.reminderLeadDays) &&
+        data.pushEnabled is bool &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidUserVehicle(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'plate', 'vehicleClass', 'cityCode',
+          'isPrimary', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId', 'plate', 'vehicleClass', 'cityCode',
+          'maskedOwnerDoc', 'isPrimary', 'brand', 'model',
+          'soatExpiryDate', 'rtmExpiryDate', 'lastLookupAt',
+          'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.ownerId) &&
+        data.ownerId == userId &&
+        data.plate is string && data.plate.size() >= 5 && data.plate.size() <= 6 &&
+        data.plate.matches('^[A-Z]{3}[0-9]{2}[A-Z0-9]?$') &&
+        data.vehicleClass in ['carro', 'camioneta', 'moto', 'electrico', 'hibrido', 'comercial'] &&
+        data.cityCode is string && data.cityCode.size() >= 2 && data.cityCode.size() <= 32 &&
+        (!('maskedOwnerDoc' in data) || (data.maskedOwnerDoc is string && data.maskedOwnerDoc.size() <= 32)) &&
+        data.isPrimary is bool &&
+        (!('brand' in data) || (data.brand is string && data.brand.size() <= 60)) &&
+        (!('model' in data) || (data.model is string && data.model.size() <= 60)) &&
+        (!('soatExpiryDate' in data) || (data.soatExpiryDate is string && data.soatExpiryDate.size() <= 10)) &&
+        (!('rtmExpiryDate' in data) || (data.rtmExpiryDate is string && data.rtmExpiryDate.size() <= 10)) &&
+        (!('lastLookupAt' in data) || (data.lastLookupAt is string && data.lastLookupAt.size() <= 40)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidVehicleNotification(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'vehicleId', 'category', 'dedupeKey',
+          'title', 'body', 'severity', 'read', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId', 'vehicleId', 'category', 'dedupeKey',
+          'title', 'body', 'severity', 'read', 'createdAt'
+        ]) &&
+        isValidId(data.ownerId) &&
+        data.ownerId == userId &&
+        isValidId(data.vehicleId) &&
+        data.category in [
+          'soat_expiry', 'rtm_expiry', 'new_fines', 'fines_discount',
+          'pico_y_placa', 'vehicle_taxes', 'document_change', 'preventive_maintenance'
+        ] &&
+        data.dedupeKey is string && data.dedupeKey.size() >= 4 && data.dedupeKey.size() <= 120 &&
+        data.title is string && data.title.size() >= 2 && data.title.size() <= 120 &&
+        data.body is string && data.body.size() >= 2 && data.body.size() <= 400 &&
+        data.severity in ['green', 'yellow', 'red', 'gray'] &&
+        data.read is bool &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidVehicleLookupAudit(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'maskedPlate', 'maskedOwnerDoc',
+          'sourcesCount', 'consentVersion', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId', 'maskedPlate', 'maskedOwnerDoc',
+          'sourcesCount', 'consentVersion', 'createdAt'
+        ]) &&
+        isValidId(data.ownerId) &&
+        data.ownerId == userId &&
+        data.maskedPlate is string && data.maskedPlate.size() >= 4 && data.maskedPlate.size() <= 16 &&
+        data.maskedOwnerDoc is string && data.maskedOwnerDoc.size() >= 4 && data.maskedOwnerDoc.size() <= 32 &&
+        data.sourcesCount is number && data.sourcesCount >= 1 && data.sourcesCount <= 20 &&
+        data.consentVersion is string && data.consentVersion.size() >= 2 && data.consentVersion.size() <= 32 &&
+        data.createdAt is timestamp;
+    }
+
+    // --- Collection Rules ---
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if false;
+
+      allow create: if isValidId(userId) &&
+        isOwner(userId) &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isValidId(userId) &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isAdmin() ||
+          (isOwner(userId) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'displayName', 'city', 'habeasDataAccepted',
+              'reminderLeadDays', 'pushEnabled', 'updatedAt'
+            ]))
+        );
+
+      allow delete: if isValidId(userId) && (isOwner(userId) || isAdmin());
+
+      // Subcollection: Authorized Vehicles
+      match /vehicles/{vehicleId} {
+        allow get: if isValidId(userId) && isValidId(vehicleId) &&
+          (isOwner(userId) || isAdmin());
+
+        allow list: if isValidId(userId) &&
+          (isOwner(userId) || isAdmin()) &&
+          existing().ownerId == userId;
+
+        allow create: if isValidId(userId) && isValidId(vehicleId) &&
+          isOwner(userId) &&
+          isValidUserVehicle(incoming(), userId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          parentUserExists(userId);
+
+        allow update: if isValidId(userId) && isValidId(vehicleId) &&
+          isValidUserVehicle(incoming(), userId) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().plate == existing().plate &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time && (
+            isAdmin() ||
+            (isOwner(userId) && parentUserExists(userId) &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'vehicleClass', 'cityCode', 'maskedOwnerDoc', 'isPrimary',
+                'brand', 'model', 'soatExpiryDate', 'rtmExpiryDate',
+                'lastLookupAt', 'updatedAt'
+              ]))
+          );
+
+        allow delete: if isValidId(userId) && isValidId(vehicleId) &&
+          (isOwner(userId) || isAdmin());
+      }
+
+      // Subcollection: Deduplicated Vehicular Notifications
+      match /notifications/{notificationId} {
+        allow get: if isValidId(userId) && isValidId(notificationId) &&
+          (isOwner(userId) || isAdmin());
+
+        allow list: if isValidId(userId) &&
+          (isOwner(userId) || isAdmin()) &&
+          existing().ownerId == userId;
+
+        allow create: if isValidId(userId) && isValidId(notificationId) &&
+          isOwner(userId) &&
+          isValidVehicleNotification(incoming(), userId) &&
+          incoming().createdAt == request.time &&
+          parentUserExists(userId) &&
+          exists(/databases/$(database)/documents/users/$(userId)/vehicles/$(incoming().vehicleId));
+
+        allow update: if isValidId(userId) && isValidId(notificationId) &&
+          isValidVehicleNotification(incoming(), userId) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().vehicleId == existing().vehicleId &&
+          incoming().dedupeKey == existing().dedupeKey &&
+          incoming().createdAt == existing().createdAt && (
+            isAdmin() ||
+            (isOwner(userId) && parentUserExists(userId) &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['read']))
+          );
+
+        allow delete: if isValidId(userId) && isValidId(notificationId) &&
+          (isOwner(userId) || isAdmin());
+      }
+
+      // Subcollection: Privacy-Safe Lookup Audit Trail (append-only, deletable on Ley 1581 purge)
+      match /lookupAudits/{auditId} {
+        allow get: if isValidId(userId) && isValidId(auditId) &&
+          (isOwner(userId) || isAdmin());
+
+        allow list: if isValidId(userId) &&
+          (isOwner(userId) || isAdmin()) &&
+          existing().ownerId == userId;
+
+        allow create: if isValidId(userId) && isValidId(auditId) &&
+          isOwner(userId) &&
+          isValidVehicleLookupAudit(incoming(), userId) &&
+          incoming().createdAt == request.time &&
+          parentUserExists(userId);
+
+        allow update: if false;
+
+        allow delete: if isValidId(userId) && isValidId(auditId) &&
+          (isOwner(userId) || isAdmin());
+      }
+    }
+  }
+}

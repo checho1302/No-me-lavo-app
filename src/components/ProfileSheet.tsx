@@ -2,8 +2,11 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   Bike,
   Bookmark,
+  Cloud,
   Compass,
   LocateFixed,
+  LogIn,
+  LogOut,
   MapPin,
   Moon,
   Route,
@@ -12,33 +15,31 @@ import {
   Trash2,
   User,
   Users,
-  Wallet,
   X,
 } from 'lucide-react';
+import { useFirebaseAuth } from '../contexts/FirebaseAuthContext';
 import type { FavoriteLocation, UserPreferences } from '../types/weather';
 import { PWAInstallButton } from './PWAInstallButton';
-import { VehicleProfileSection } from './VehicleProfileSection';
-import {
-  VehicleExpensesSection,
-  type FuelGpsTrackingStatus,
-} from './VehicleExpensesSection';
+import type { FuelGpsTrackingStatus } from './VehicleExpensesSection';
+import { GarageDashboard } from './garage/GarageDashboard';
 import {
   PassportPlacesSection,
   type RodadaGpsStatus,
 } from './PassportPlacesSection';
 import { RodadasSection } from './RodadasSection';
 import { CommunitySection } from './CommunitySection';
+import type { VehicleProfileState } from '../utils/vehicleLogic';
 import {
-  countUrgentVehicleAlerts,
-  type VehicleProfileState,
-} from '../utils/vehicleLogic';
+  countGarageAttentionBadges,
+  type ColombianCityCode,
+  type VirtualGarageState,
+} from '../utils/garageLogic';
 import type {
   MotoPassportState,
   PassportPlace,
 } from '../utils/passportLogic';
 
 export type ProfileTab = 'pasaporte' | 'rodadas' | 'garage' | 'comunidad' | 'ajustes';
-type GarageSubTab = 'vehiculo' | 'gastos';
 
 interface ProfileSheetProps {
   open: boolean;
@@ -56,8 +57,12 @@ interface ProfileSheetProps {
   liveSpeedKmh: number;
   favorites: FavoriteLocation[];
   gpsEnabled: boolean;
+  garageState: VirtualGarageState;
+  onChangeGarageState: (next: VirtualGarageState) => void;
+  defaultGarageCity?: ColombianCityCode;
   vehicleState: VehicleProfileState;
   onChangeVehicleState: (next: VehicleProfileState) => void;
+  onOpenSosForVehicle?: () => void;
   fuelGpsStatus: FuelGpsTrackingStatus;
   fuelGpsError: string | null;
   onToggleFuelTracking: () => void;
@@ -92,8 +97,11 @@ export const ProfileSheet: React.FC<ProfileSheetProps> = ({
   liveSpeedKmh,
   favorites,
   gpsEnabled,
+  garageState,
+  onChangeGarageState,
+  defaultGarageCity = 'bogota',
   vehicleState,
-  onChangeVehicleState,
+  onOpenSosForVehicle,
   fuelGpsStatus,
   fuelGpsError,
   onToggleFuelTracking,
@@ -114,8 +122,8 @@ export const ProfileSheet: React.FC<ProfileSheetProps> = ({
   onDeleteFavorite,
   onOpenLocations,
 }) => {
+  const { user, signingIn, signInWithGoogle, signOutUser } = useFirebaseAuth();
   const [activeTab, setActiveTab] = useState<ProfileTab>(initialTab ?? 'pasaporte');
-  const [garageSubTab, setGarageSubTab] = useState<GarageSubTab>('vehiculo');
 
   useEffect(() => {
     if (open && initialTab) {
@@ -124,8 +132,8 @@ export const ProfileSheet: React.FC<ProfileSheetProps> = ({
   }, [open, initialTab]);
 
   const urgentVehicleAlerts = useMemo(
-    () => countUrgentVehicleAlerts(vehicleState),
-    [vehicleState]
+    () => countGarageAttentionBadges(garageState).urgentTotal,
+    [garageState]
   );
 
   if (!open) return null;
@@ -281,57 +289,18 @@ export const ProfileSheet: React.FC<ProfileSheetProps> = ({
           )}
 
           {activeTab === 'garage' && (
-            <div className="space-y-4">
-              {/* Sub-switcher inside Mi Garage: Vehículo y Documentos | Gastos y Gasolina */}
-              <div className="grid grid-cols-2 gap-1 p-1 rounded-full liquid-glass-chip">
-                <button
-                  type="button"
-                  onClick={() => setGarageSubTab('vehiculo')}
-                  className={`min-h-[36px] px-3 rounded-full text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-all whitespace-nowrap ${
-                    garageSubTab === 'vehiculo'
-                      ? 'liquid-glass-segment-active text-slate-900 dark:text-white'
-                      : 'text-slate-700 dark:text-slate-300'
-                  }`}
-                >
-                  <Bike className="w-3.5 h-3.5" />
-                  Vehículo y SOAT
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setGarageSubTab('gastos')}
-                  className={`min-h-[36px] px-3 rounded-full text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-all whitespace-nowrap ${
-                    garageSubTab === 'gastos'
-                      ? 'liquid-glass-segment-active text-slate-900 dark:text-white'
-                      : 'text-slate-700 dark:text-slate-300'
-                  }`}
-                >
-                  <Wallet className="w-3.5 h-3.5" />
-                  Gastos y gasolina
-                  {vehicleState.fuelTracker.trackingActive && (
-                    <span
-                      aria-label="Medición GPS de gasolina activa"
-                      className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"
-                    />
-                  )}
-                </button>
-              </div>
-
-              {garageSubTab === 'vehiculo' ? (
-                <VehicleProfileSection
-                  state={vehicleState}
-                  onChange={onChangeVehicleState}
-                />
-              ) : (
-                <VehicleExpensesSection
-                  state={vehicleState}
-                  onChange={onChangeVehicleState}
-                  fuelGpsStatus={fuelGpsStatus}
-                  fuelGpsError={fuelGpsError}
-                  onToggleFuelTracking={onToggleFuelTracking}
-                  onResetFuelAnchor={onResetFuelAnchor}
-                />
-              )}
-            </div>
+            <GarageDashboard
+              garage={garageState}
+              onChangeGarage={onChangeGarageState}
+              defaultCity={defaultGarageCity}
+              fuelGpsStatus={fuelGpsStatus}
+              fuelGpsError={fuelGpsError}
+              onToggleFuelTracking={onToggleFuelTracking}
+              onResetFuelAnchor={onResetFuelAnchor}
+              onOpenSosForVehicle={onOpenSosForVehicle}
+              onOpenRainMap={onClose}
+              compactLayout
+            />
           )}
 
           {activeTab === 'comunidad' && (
@@ -344,6 +313,41 @@ export const ProfileSheet: React.FC<ProfileSheetProps> = ({
 
           {activeTab === 'ajustes' && (
             <>
+              {/* Account & Ley 1581 Cloud Sync */}
+              <div className="rounded-2xl liquid-glass-panel p-4 flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="text-sm font-semibold text-slate-900 dark:text-white flex items-center gap-1.5">
+                    <Cloud className="w-4 h-4 text-sky-600 dark:text-sky-400 shrink-0" />
+                    Cuenta y respaldo seguro
+                  </p>
+                  <p className="text-xs text-slate-600 dark:text-slate-300/80 truncate mt-0.5">
+                    {user
+                      ? `${user.displayName || user.email} · Protegido por Firebase Auth`
+                      : 'Inicia sesión con Google para proteger tus consultas vehiculares'}
+                  </p>
+                </div>
+                {user ? (
+                  <button
+                    type="button"
+                    onClick={() => void signOutUser()}
+                    className="min-h-[40px] px-3.5 rounded-full liquid-glass-chip text-xs font-semibold text-slate-800 dark:text-slate-100 inline-flex items-center gap-1.5 shrink-0"
+                  >
+                    <LogOut className="w-3.5 h-3.5" />
+                    Salir
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={signingIn}
+                    onClick={() => void signInWithGoogle()}
+                    className="min-h-[40px] px-4 rounded-full liquid-glass-blue text-white text-xs font-semibold inline-flex items-center gap-1.5 shrink-0"
+                  >
+                    <LogIn className="w-3.5 h-3.5" />
+                    {signingIn ? 'Conectando...' : 'Google'}
+                  </button>
+                )}
+              </div>
+
               {/* Quick Appearance & Units */}
               <div className="rounded-2xl liquid-glass-panel p-4 space-y-3.5">
                 <div className="flex items-center justify-between gap-3">

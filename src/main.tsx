@@ -1,5 +1,6 @@
 import { createRoot } from 'react-dom/client';
 import App from './App.tsx';
+import { FirebaseAuthProvider, FirebaseErrorBoundary } from './contexts/FirebaseAuthContext.tsx';
 import './index.css';
 
 function markGoogleMapsUnavailable(): void {
@@ -34,4 +35,10 @@ console.error = (...args: unknown[]) => {
   origConsoleError.apply(console, args);
 };
 
-createRoot(document.getElementById('root')!).render(<App />);
+createRoot(document.getElementById('root')!).render(
+  <FirebaseErrorBoundary>
+    <FirebaseAuthProvider>
+      <App />
+    </FirebaseAuthProvider>
+  </FirebaseErrorBoundary>
+);

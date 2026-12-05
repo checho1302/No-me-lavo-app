@@ -28,6 +28,7 @@ interface FunctionWheelProps {
   onSelectAction: (action: WheelActionId) => void;
   onSelectSosQuickAction: (preset: SosQuickPreset) => void;
   onCall123?: () => void;
+  elevateAboveSuperappNav?: boolean;
 }
 
 interface DockItem {
@@ -55,6 +56,7 @@ export const FunctionWheel: React.FC<FunctionWheelProps> = ({
   onSelectAction,
   onSelectSosQuickAction,
   onCall123,
+  elevateAboveSuperappNav = false,
 }) => {
   useEffect(() => {
     if (!sosMenuOpen) return;
@@ -78,8 +80,12 @@ export const FunctionWheel: React.FC<FunctionWheelProps> = ({
       )}
 
       <nav
-        aria-label="Barra de funciones principales"
-        className={`fixed safe-dock-bottom left-1/2 -translate-x-1/2 ${
+        aria-label="Barra de herramientas del mapa"
+        className={`fixed ${
+          elevateAboveSuperappNav
+            ? 'bottom-[calc(4.65rem+env(safe-area-inset-bottom,0px))] lg:bottom-5 left-1/2 lg:left-[calc(50%+122px)]'
+            : 'safe-dock-bottom left-1/2'
+        } -translate-x-1/2 ${
           sosMenuOpen ? 'z-50' : 'z-30'
         } max-w-[calc(100vw-16px)] pointer-events-none`}
       >

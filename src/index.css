@@ -26,11 +26,38 @@
 
   h1, h2, h3, h4, .font-display {
     font-family: var(--font-display);
+    text-wrap: balance;
   }
 
   .tabular-nums {
     font-variant-numeric: tabular-nums;
   }
+
+  :where(button, a, input, select, textarea, [tabindex]):focus-visible {
+    outline: 2px solid #0B66FF;
+    outline-offset: 2px;
+  }
+
+  .dark :where(button, a, input, select, textarea, [tabindex]):focus-visible {
+    outline-color: #60A5FA;
+  }
+}
+
+/* Respect user and OS reduced-motion preferences (WCAG 2.2 AA) */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+.reduce-motion *, .reduce-motion *::before, .reduce-motion *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+  scroll-behavior: auto !important;
 }
 
 /* Prevent iOS Safari viewport auto-zoom when focusing inputs on phones */
@@ -88,10 +115,10 @@
 }
 
 .safe-controls-bottom {
-  bottom: calc(6rem + env(safe-area-inset-bottom, 0px));
+  bottom: calc(9.5rem + env(safe-area-inset-bottom, 0px));
 }
 
-@media (min-width: 640px) {
+@media (min-width: 1024px) {
   .safe-controls-bottom {
     bottom: calc(2.25rem + env(safe-area-inset-bottom, 0px));
   }

@@ -534,7 +534,7 @@ export const FullScreenWeatherMap: React.FC<FullScreenWeatherMapProps> = ({
       <div
         className={`fixed ${
           topOffsetForBanner ? 'safe-search-top-banner' : 'safe-search-top'
-        } left-3.5 right-3.5 sm:left-1/2 sm:-translate-x-1/2 sm:right-auto sm:w-[320px] md:w-[375px] z-[1100] pointer-events-none transition-all`}
+        } left-3.5 right-3.5 sm:left-1/2 lg:left-[calc(50%+122px)] sm:-translate-x-1/2 sm:right-auto sm:w-[320px] md:w-[375px] z-[1100] pointer-events-none transition-all`}
       >
         <div className="pointer-events-auto relative">
           <div className="h-11 rounded-full liquid-glass px-3.5 flex items-center gap-2.5">
@@ -693,7 +693,7 @@ export const FullScreenWeatherMap: React.FC<FullScreenWeatherMapProps> = ({
 
       {/* Collapsible SAB Legend Button & Card (Bottom-Left) */}
       {!destination && (
-        <div className="fixed left-3.5 sm:left-4 safe-controls-bottom z-[1100] flex flex-col items-start gap-2">
+        <div className="fixed left-3.5 sm:left-4 lg:left-[260px] safe-controls-bottom z-[1100] flex flex-col items-start gap-2">
           {showLegend && (
             <div className="w-56 rounded-3xl liquid-glass p-3.5 text-xs space-y-2.5">
               <div className="flex items-center justify-between gap-2">

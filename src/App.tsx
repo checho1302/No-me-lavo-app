@@ -1,5 +1,5 @@
 import React, { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
-import { CheckCircle2, ChevronDown, CloudRain, Route, User, X } from 'lucide-react';
+import { Bike, Car, CarFront, CheckCircle2, ChevronDown, CloudRain, Route, User, X } from 'lucide-react';
 import { COLOMBIA_LOCALITIES } from './data/colombiaCatalog';
 import {
   FunctionWheel,
@@ -20,6 +20,11 @@ const ForecastSheet = lazy(() =>
 );
 const FullScreenWeatherMap = lazy(() =>
   import('./components/FullScreenWeatherMap').then((m) => ({ default: m.FullScreenWeatherMap }))
+);
+const GarageSuperappSheet = lazy(() =>
+  import('./components/garage/GarageSuperappSheet').then((m) => ({
+    default: m.GarageSuperappSheet,
+  }))
 );
 const LocationSheet = lazy(() =>
   import('./components/LocationSheet').then((m) => ({ default: m.LocationSheet }))
@@ -84,13 +89,24 @@ import {
 import { formatTemperature } from './utils/weatherLogic';
 import {
   calculateGpsSegmentKm,
+  createDefaultVehicleProfile,
   formatDecimalEs,
   formatVehicleSummaryTitle,
   isVehicleRegistered,
-  loadVehicleProfileState,
   saveVehicleProfileState,
   type VehicleProfileState,
 } from './utils/vehicleLogic';
+import {
+  countGarageAttentionBadges,
+  evaluateVehicleObligations,
+  formatPlateDisplay,
+  getActiveGarageVehicle,
+  loadVirtualGarageState,
+  saveVirtualGarageState,
+  updateGarageVehicle,
+  type ColombianCityCode,
+  type VirtualGarageState,
+} from './utils/garageLogic';
 import {
   applyGpsFixToRodada,
   evaluateGpsCheckIns,
@@ -179,6 +195,7 @@ export default function App() {
   const [isNavigating, setIsNavigating] = useState(false);
   const [wheelOpen, setWheelOpen] = useState(false);
   const [radarBarOpen, setRadarBarOpen] = useState(false);
+  const [garageSheetOpen, setGarageSheetOpen] = useState(false);
   const [profileSheetOpen, setProfileSheetOpen] = useState(false);
   const [profileInitialTab, setProfileInitialTab] = useState<ProfileTab>('pasaporte');
   const [locationSheetOpen, setLocationSheetOpen] = useState(false);
@@ -207,17 +224,44 @@ export default function App() {
   const lastWeatherGpsRef = React.useRef<{ lat: number; lng: number } | null>(null);
   const lastTimedGpsRef = React.useRef<(TimedGpsFix & { speedKmh: number }) | null>(null);
 
-  // Lifted vehicle & GPS gasoline trip tracker state (runs even when ProfileSheet is closed)
-  const [vehicleState, setVehicleState] = useState<VehicleProfileState>(() =>
-    loadVehicleProfileState()
+  // Lifted Multi-Vehicle Virtual Garage & active vehicle GPS gasoline trip tracker state
+  const [garageState, setGarageState] = useState<VirtualGarageState>(() =>
+    loadVirtualGarageState()
   );
+  const activeGarageVehicle = useMemo(
+    () => getActiveGarageVehicle(garageState),
+    [garageState]
+  );
+  const fallbackVehicleProfile = useMemo(() => createDefaultVehicleProfile(), []);
+  const vehicleState = activeGarageVehicle?.profile ?? fallbackVehicleProfile;
+
   const [fuelGpsStatus, setFuelGpsStatus] = useState<FuelGpsTrackingStatus>('idle');
   const [fuelGpsError, setFuelGpsError] = useState<string | null>(null);
   const lastFuelGpsRef = React.useRef<{ lat: number; lng: number; ts: number } | null>(null);
 
+  const handleGarageStateChange = useCallback((next: VirtualGarageState) => {
+    setGarageState(next);
+    saveVirtualGarageState(next);
+    const active = getActiveGarageVehicle(next);
+    if (active) {
+      saveVehicleProfileState(active.profile);
+    }
+  }, []);
+
   const handleVehicleStateChange = useCallback((next: VehicleProfileState) => {
-    setVehicleState(next);
     saveVehicleProfileState(next);
+    setGarageState((prev) => {
+      const active = getActiveGarageVehicle(prev);
+      if (!active) return prev;
+      const updated = updateGarageVehicle(prev, active.id, (curr) => ({
+        ...curr,
+        plate:
+          next.vehicle.plate?.trim().toUpperCase().replace(/[^A-Z0-9]/g, '') || curr.plate,
+        profile: next,
+      }));
+      saveVirtualGarageState(updated);
+      return updated;
+    });
   }, []);
 
   // Lifted Pasaporte Motero & active GPS rodada state (auto-checks off visited places in background)
@@ -351,20 +395,27 @@ export default function App() {
 
   const handleToggleFuelTracking = useCallback(() => {
     setFuelGpsError(null);
-    setVehicleState((prev) => {
-      const nextActive = !prev.fuelTracker.trackingActive;
+    setGarageState((prev) => {
+      const active = getActiveGarageVehicle(prev);
+      if (!active) return prev;
+      const nextActive = !active.profile.fuelTracker.trackingActive;
       if (!nextActive) {
         lastFuelGpsRef.current = null;
       }
-      const next: VehicleProfileState = {
-        ...prev,
+      const nextProfile: VehicleProfileState = {
+        ...active.profile,
         fuelTracker: {
-          ...prev.fuelTracker,
+          ...active.profile.fuelTracker,
           trackingActive: nextActive,
         },
       };
-      saveVehicleProfileState(next);
-      return next;
+      const updated = updateGarageVehicle(prev, active.id, (curr) => ({
+        ...curr,
+        profile: nextProfile,
+      }));
+      saveVirtualGarageState(updated);
+      saveVehicleProfileState(nextProfile);
+      return updated;
     });
   }, []);
 
@@ -403,18 +454,25 @@ export default function App() {
         const deltaKm = calculateGpsSegmentKm(prevFix.lat, prevFix.lng, lat, lng, acc, elapsedMs);
         if (deltaKm > 0) {
           lastFuelGpsRef.current = { lat, lng, ts };
-          setVehicleState((prev) => {
-            if (!prev.fuelTracker.trackingActive) return prev;
-            const nextTripKm = Math.round((prev.fuelTracker.currentTripKm + deltaKm) * 100) / 100;
-            const next: VehicleProfileState = {
-              ...prev,
+          setGarageState((prev) => {
+            const active = getActiveGarageVehicle(prev);
+            if (!active || !active.profile.fuelTracker.trackingActive) return prev;
+            const nextTripKm =
+              Math.round((active.profile.fuelTracker.currentTripKm + deltaKm) * 100) / 100;
+            const nextProfile: VehicleProfileState = {
+              ...active.profile,
               fuelTracker: {
-                ...prev.fuelTracker,
+                ...active.profile.fuelTracker,
                 currentTripKm: nextTripKm,
               },
             };
-            saveVehicleProfileState(next);
-            return next;
+            const updated = updateGarageVehicle(prev, active.id, (curr) => ({
+              ...curr,
+              profile: nextProfile,
+            }));
+            saveVirtualGarageState(updated);
+            saveVehicleProfileState(nextProfile);
+            return updated;
           });
         }
       },
@@ -1046,6 +1104,27 @@ export default function App() {
     return currentRainProbPct !== null ? `${cond} · ${currentRainProbPct}% prob.` : cond;
   }, [weather?.current.conditionLabel, weather?.rainfall.levelLabel, currentRainProbPct]);
 
+  const activeGarageCityCode = useMemo<ColombianCityCode>(() => {
+    const cityNorm = activeCityName.toLowerCase();
+    if (cityNorm.includes('bogot')) return 'bogota';
+    if (cityNorm.includes('medell')) return 'medellin';
+    if (cityNorm.includes('cali')) return 'cali';
+    if (cityNorm.includes('barranquilla')) return 'barranquilla';
+    if (cityNorm.includes('bucaramanga')) return 'bucaramanga';
+    if (cityNorm.includes('cartagena')) return 'cartagena';
+    return 'bogota';
+  }, [activeCityName]);
+
+  const activeVehicleHealth = useMemo(
+    () => (activeGarageVehicle ? evaluateVehicleObligations(activeGarageVehicle).overall : null),
+    [activeGarageVehicle]
+  );
+
+  const garageBadgeCounts = useMemo(
+    () => countGarageAttentionBadges(garageState),
+    [garageState]
+  );
+
   const showQuotaBanner = quotaExceeded && !quotaBannerDismissed;
 
   return (
@@ -1128,25 +1207,25 @@ export default function App() {
         </Suspense>
       ) : null}
 
-      {/* 2. Top Floating Minimal Header: Liquid Glass Weather Pill (Left) & Profile Circle (Right) */}
+      {/* 2. Top Floating Minimal Header: Liquid Glass Weather Pill (Left) & Mi Garaje + Profile (Right) */}
       {!isNavigating && (
         <header
           className={`fixed ${
             showQuotaBanner ? 'top-10' : 'top-0'
-          } left-0 right-0 z-20 safe-header-top sm:px-4 flex items-start justify-between gap-3 pointer-events-none transition-all`}
+          } left-0 right-0 z-20 safe-header-top sm:px-4 flex items-start justify-between gap-2 sm:gap-3 pointer-events-none transition-all`}
         >
           {/* Compact Liquid Glass Live Weather & Locality Pill */}
           <button
             type="button"
             onClick={() => setLocationSheetOpen(true)}
             aria-label={`Cambiar ubicación: ${activeLocalityName}, ${activeCityName}`}
-            className="pointer-events-auto h-11 max-w-[calc(100vw-84px)] sm:max-w-[260px] pl-1.5 pr-3.5 rounded-full liquid-glass liquid-glass-interactive flex items-center gap-2.5 text-left"
+            className="pointer-events-auto h-11 min-w-0 max-w-[calc(100vw-184px)] sm:max-w-[260px] pl-1.5 pr-3 rounded-full liquid-glass liquid-glass-interactive flex items-center gap-2 text-left"
           >
             <div className="w-8 h-8 rounded-full bg-sky-500/18 dark:bg-sky-400/20 border border-sky-400/30 text-sky-600 dark:text-sky-300 flex items-center justify-center shrink-0 shadow-[inset_0_1px_0.5px_rgba(255,255,255,0.45)]">
               <CloudRain className="w-4 h-4" />
             </div>
             {weather?.current.temperatureC !== null && weather?.current.temperatureC !== undefined && (
-              <span className="text-[20px] font-bold font-display tracking-tight tabular-nums text-slate-900 dark:text-white leading-none shrink-0">
+              <span className="text-[19px] sm:text-[20px] font-bold font-display tracking-tight tabular-nums text-slate-900 dark:text-white leading-none shrink-0">
                 {formatTemperature(weather.current.temperatureC, preferences.tempUnit).replace(/[CF]$/, '')}
               </span>
             )}
@@ -1161,30 +1240,92 @@ export default function App() {
             </div>
           </button>
 
-          {/* Top-Right Minimal Liquid Glass Profile Circle */}
-          <button
-            type="button"
-            onClick={() => {
-              setWheelOpen(false);
-              setProfileInitialTab('pasaporte');
-              setProfileSheetOpen(true);
-            }}
-            aria-label="Abrir perfil"
-            title="Pasaporte Motero y Perfil"
-            className="pointer-events-auto relative w-11 h-11 rounded-full liquid-glass liquid-glass-interactive flex items-center justify-center text-slate-800 dark:text-slate-100 shrink-0"
-          >
-            <User className="w-[18px] h-[18px] stroke-[1.9]" />
-            <span
-              aria-hidden="true"
-              className={`absolute top-2 right-2 w-2 h-2 rounded-full border border-white/90 dark:border-slate-900/90 ${
-                isRodadaActive
-                  ? 'bg-emerald-400 animate-pulse shadow-[0_0_8px_rgba(52,211,153,0.95)]'
-                  : preferences.gpsEnabled
-                    ? 'bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.8)]'
-                    : 'bg-emerald-500/85'
-              }`}
-            />
-          </button>
+          {/* Top-Right Cluster: Mi Garaje Virtual Pill + Profile Circle */}
+          <div className="pointer-events-auto flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              data-testid="open-garage-superapp-btn"
+              onClick={() => {
+                setWheelOpen(false);
+                setSosMenuOpen(false);
+                setGarageSheetOpen(true);
+              }}
+              aria-label={
+                activeGarageVehicle
+                  ? `Abrir Mi Garaje · Placa ${activeGarageVehicle.plate}`
+                  : 'Abrir Mi Garaje Virtual'
+              }
+              title="Mi Garaje · Gestión vehicular"
+              className="relative h-11 pl-2.5 pr-3 rounded-full liquid-glass liquid-glass-interactive inline-flex items-center gap-2 text-slate-900 dark:text-white whitespace-nowrap shrink-0"
+            >
+              <span className="w-7 h-7 rounded-full liquid-glass-blue text-white flex items-center justify-center shrink-0">
+                {activeGarageVehicle ? (
+                  activeGarageVehicle.profile.vehicle.type === 'carro' ? (
+                    <Car className="w-3.5 h-3.5" />
+                  ) : (
+                    <Bike className="w-3.5 h-3.5" />
+                  )
+                ) : (
+                  <CarFront className="w-3.5 h-3.5" />
+                )}
+              </span>
+
+              {activeGarageVehicle ? (
+                <span className="flex items-center gap-1.5">
+                  <span className="font-mono text-xs font-extrabold tracking-wide tabular-nums">
+                    {formatPlateDisplay(activeGarageVehicle.plate)}
+                  </span>
+                  {activeVehicleHealth && (
+                    <span
+                      aria-hidden="true"
+                      className={`w-2 h-2 rounded-full shrink-0 ${
+                        activeVehicleHealth.tone === 'red'
+                          ? 'bg-rose-500'
+                          : activeVehicleHealth.tone === 'yellow'
+                            ? 'bg-amber-400'
+                            : 'bg-emerald-500'
+                      }`}
+                    />
+                  )}
+                </span>
+              ) : (
+                <span className="text-xs font-bold tracking-tight">Garaje</span>
+              )}
+
+              {garageBadgeCounts.urgentTotal > 0 && (
+                <span
+                  aria-label={`${garageBadgeCounts.urgentTotal} alertas vehiculares`}
+                  className={`absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full text-[10px] font-extrabold font-mono tabular-nums leading-none flex items-center justify-center text-white shadow-sm ${
+                    garageBadgeCounts.redTotal > 0 ? 'bg-rose-500' : 'bg-amber-500'
+                  }`}
+                >
+                  {garageBadgeCounts.urgentTotal > 9 ? '9+' : garageBadgeCounts.urgentTotal}
+                </span>
+              )}
+            </button>
+
+            {/* Top-Right Minimal Liquid Glass Profile Circle */}
+            <button
+              type="button"
+              onClick={() => {
+                setWheelOpen(false);
+                setSosMenuOpen(false);
+                setProfileInitialTab('pasaporte');
+                setProfileSheetOpen(true);
+              }}
+              aria-label="Abrir perfil"
+              title="Pasaporte Motero y Perfil"
+              className="relative w-11 h-11 rounded-full liquid-glass liquid-glass-interactive flex items-center justify-center text-slate-800 dark:text-slate-100 shrink-0"
+            >
+              <User className="w-[18px] h-[18px] stroke-[1.9]" />
+              {isRodadaActive && (
+                <span
+                  aria-hidden="true"
+                  className="absolute top-2 right-2 w-2 h-2 rounded-full border border-white/90 dark:border-slate-900/90 bg-emerald-400 animate-pulse shadow-[0_0_8px_rgba(52,211,153,0.95)]"
+                />
+              )}
+            </button>
+          </div>
         </header>
       )}
 
@@ -1291,6 +1432,24 @@ export default function App() {
 
       {/* 4. Lazy On-Demand Modals / Bottom Sheets (only downloaded & mounted when opened) */}
       <Suspense fallback={null}>
+        {garageSheetOpen && (
+          <GarageSuperappSheet
+            open={garageSheetOpen}
+            onClose={() => setGarageSheetOpen(false)}
+            garage={garageState}
+            onChangeGarage={handleGarageStateChange}
+            defaultCity={activeGarageCityCode}
+            fuelGpsStatus={fuelGpsStatus}
+            fuelGpsError={fuelGpsError}
+            onToggleFuelTracking={handleToggleFuelTracking}
+            onResetFuelAnchor={handleResetFuelAnchor}
+            onOpenSosForVehicle={() => {
+              setSosPreset('varada');
+              setSosSheetOpen(true);
+            }}
+          />
+        )}
+
         {profileSheetOpen && (
           <ProfileSheet
             open={profileSheetOpen}
@@ -1308,8 +1467,16 @@ export default function App() {
             liveSpeedKmh={liveGps?.speedKmh ?? 0}
             favorites={favorites}
             gpsEnabled={preferences.gpsEnabled}
+            garageState={garageState}
+            onChangeGarageState={handleGarageStateChange}
+            defaultGarageCity={activeGarageCityCode}
             vehicleState={vehicleState}
             onChangeVehicleState={handleVehicleStateChange}
+            onOpenSosForVehicle={() => {
+              setProfileSheetOpen(false);
+              setSosPreset('varada');
+              setSosSheetOpen(true);
+            }}
             fuelGpsStatus={fuelGpsStatus}
             fuelGpsError={fuelGpsError}
             onToggleFuelTracking={handleToggleFuelTracking}
