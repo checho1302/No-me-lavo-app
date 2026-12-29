@@ -2,9 +2,15 @@
   "entities": {
     "UserProfile": {
       "title": "UserProfile",
-      "description": "Authenticated user account, Ley 1581 privacy preferences, and vehicular notification settings (never stores raw Colombian cédula).",
+      "description": "Authenticated Google user profile, permanent UID, personal driver license & all-risk docs, selected vehicle ID, privacy/retention preferences, and cross-device app preferences (never stores raw Colombian cédula).",
       "type": "object",
       "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
         "ownerId": {
           "type": "string",
           "minLength": 1,
@@ -16,10 +22,28 @@
           "minLength": 1,
           "maxLength": 80
         },
+        "email": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 254,
+          "pattern": "^([^\\s@]+@[^\\s@]+\\.[^\\s@]+)?$"
+        },
+        "photoURL": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 500,
+          "pattern": "^(https?://.+)?$"
+        },
         "city": {
           "type": "string",
           "minLength": 2,
           "maxLength": 40
+        },
+        "activeVehicleId": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]*$"
         },
         "habeasDataAccepted": {
           "type": "boolean"
@@ -28,10 +52,30 @@
           "type": "array",
           "description": "Configured reminder offsets in days (subset of [30, 15, 7, 3, 1])."
         },
+        "reminderCategories": {
+          "type": "array",
+          "description": "Enabled vehicular reminder modules (subset of ['soat', 'tecnomecanica', 'licencia', 'todo_riesgo', 'impuestos', 'mantenimiento', 'pico_y_placa', 'multas'])."
+        },
         "pushEnabled": {
           "type": "boolean"
         },
+        "preferences": {
+          "type": "object",
+          "description": "Cross-device synchronized user application preferences including optional lastSelectedVehicleId, troppiAutoPlayVoice boolean, troppiHandsFreeEnabled boolean, troppiHandsFreeWakeWord boolean, and troppiDrivingNoiseProfile ('auto' | 'carro' | 'moto')."
+        },
+        "driverDocs": {
+          "type": "object",
+          "description": "Personal driver license validity/category and all-risk insurance summary."
+        },
+        "privacySettings": {
+          "type": "object",
+          "description": "Ley 1581 & provider data-retention privacy preferences (controls Troppi conversation persistence and cache retention windows)."
+        },
         "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "lastLoginAt": {
           "type": "string",
           "format": "date-time"
         },
@@ -41,19 +85,24 @@
         }
       },
       "required": [
+        "uid",
         "ownerId",
         "displayName",
+        "email",
+        "photoURL",
         "city",
         "habeasDataAccepted",
         "reminderLeadDays",
         "pushEnabled",
+        "preferences",
         "createdAt",
+        "lastLoginAt",
         "updatedAt"
       ]
     },
     "UserVehicle": {
       "title": "UserVehicle",
-      "description": "Authorized vehicle registered in the user's virtual garage with masked identifiers and source-traced obligations.",
+      "description": "Car or motorcycle in the user's cloud garage with plate, technical specs, vehicle image URL, SOAT/RTM, taxes, odometer, oil reminder, and upcoming maintenance reminders.",
       "type": "object",
       "properties": {
         "ownerId": {
@@ -71,6 +120,22 @@
         "vehicleClass": {
           "type": "string",
           "enum": ["carro", "camioneta", "moto", "electrico", "hibrido", "comercial"]
+        },
+        "vehicleClassLabel": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "vehicleType": {
+          "type": "string",
+          "enum": ["carro", "moto"]
+        },
+        "bodywork": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "fuelType": {
+          "type": "string",
+          "maxLength": 40
         },
         "cityCode": {
           "type": "string",
@@ -92,13 +157,223 @@
           "type": "string",
           "maxLength": 60
         },
+        "line": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "version": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "trimLevel": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "generation": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "catalogId": {
+          "type": "string",
+          "maxLength": 80,
+          "pattern": "^[a-zA-Z0-9_\\-]*$"
+        },
+        "engineSpec": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "transmission": {
+          "type": "string",
+          "maxLength": 48
+        },
+        "batteryCapacityKwh": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "catalogProvider": {
+          "type": "string",
+          "enum": [
+            "troppa_catalog_co",
+            "carimages_api",
+            "placapi",
+            "verifik",
+            "manufacturer_official",
+            "manual"
+          ]
+        },
+        "catalogValidationStatus": {
+          "type": "string",
+          "enum": [
+            "catalog_verified",
+            "pending_validation",
+            "provider_verified",
+            "user_confirmed"
+          ]
+        },
+        "year": {
+          "type": "string",
+          "maxLength": 8
+        },
+        "displacementCc": {
+          "type": "string",
+          "maxLength": 24
+        },
+        "color": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "serviceType": {
+          "type": "string",
+          "enum": ["particular", "publico"]
+        },
+        "powertrain": {
+          "type": "string",
+          "enum": ["combustion", "hibrido", "electrico"]
+        },
+        "imageUrl": {
+          "type": "string",
+          "maxLength": 500,
+          "pattern": "^(https?://.+|/[a-zA-Z0-9_./\\-]+)?$"
+        },
+        "imageSource": {
+          "type": "string",
+          "enum": [
+            "studio_default",
+            "user_url",
+            "provider_catalog",
+            "carimages_api",
+            "user_photo",
+            "manufacturer_official",
+            "authorized_catalog",
+            "gemini_representative",
+            "generic_silhouette"
+          ]
+        },
+        "imageCreatedAt": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "imageVerificationStatus": {
+          "type": "string",
+          "enum": [
+            "verified",
+            "representative_unverified",
+            "user_confirmed",
+            "pending"
+          ]
+        },
+        "imageIsRepresentative": {
+          "type": "boolean"
+        },
+        "imageTransparentVerified": {
+          "type": "boolean"
+        },
+        "imageRequiresUserConfirmation": {
+          "type": "boolean"
+        },
+        "sideImageStoragePath": {
+          "type": "string",
+          "maxLength": 320,
+          "pattern": "^users/[a-zA-Z0-9_\\-]+/[a-zA-Z0-9_./\\-]+$"
+        },
+        "carImagesRef": {
+          "type": "object",
+          "description": "Persisted normalized CarImages API 2D vehicle reference (zero secrets or expiring tokens).",
+          "properties": {
+            "provider": { "type": "string", "enum": ["carimages_api"] },
+            "make": { "type": "string", "minLength": 1, "maxLength": 48 },
+            "model": { "type": "string", "minLength": 1, "maxLength": 48 },
+            "year": { "type": "string", "maxLength": 8 },
+            "type": { "type": "string", "enum": ["any", "car", "moto"] },
+            "view": {
+              "type": "string",
+              "enum": ["side", "side-r", "front34", "front34-r", "front", "rear34", "rear34-r", "rear"]
+            },
+            "color": { "type": "string", "enum": ["silver", "black", "grey", "blue", "red", "white"] },
+            "width": { "type": "integer", "minimum": 200, "maximum": 1200 },
+            "format": { "type": "string", "enum": ["webp", "png", "jpg"] },
+            "renderKey": { "type": "string", "minLength": 1, "maxLength": 140 },
+            "verifiedFound": { "type": "boolean" },
+            "verifiedAt": { "type": "string", "maxLength": 40 },
+            "storagePath": {
+              "type": "string",
+              "maxLength": 320,
+              "pattern": "^users/[a-zA-Z0-9_\\-]+/[a-zA-Z0-9_./\\-]+$"
+            }
+          }
+        },
+        "model3DRef": {
+          "type": "object",
+          "description": "Persisted lazy on-demand CarImages API 3D model availability reference.",
+          "properties": {
+            "provider": { "type": "string", "enum": ["carimages_api_3d"] },
+            "make": { "type": "string", "minLength": 1, "maxLength": 48 },
+            "model": { "type": "string", "minLength": 1, "maxLength": 48 },
+            "year": { "type": "string", "maxLength": 8 },
+            "available": { "type": "boolean" },
+            "checkedAt": { "type": "string", "maxLength": 40 },
+            "defaultView": { "type": "string", "maxLength": 24 }
+          }
+        },
+        "specsStatus": {
+          "type": "string",
+          "enum": ["pending", "verified"]
+        },
+        "specsCheckedAt": {
+          "type": "string",
+          "maxLength": 40
+        },
         "soatExpiryDate": {
           "type": "string",
           "maxLength": 10
         },
+        "soatInsurer": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "soatCheckedAt": {
+          "type": "string",
+          "maxLength": 40
+        },
         "rtmExpiryDate": {
           "type": "string",
           "maxLength": 10
+        },
+        "rtmCdaName": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "rtmCheckedAt": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "taxes": {
+          "type": "object",
+          "description": "Structured annual vehicle tax status and dates."
+        },
+        "odometer": {
+          "type": "object",
+          "description": "Current odometer km and last update date."
+        },
+        "oilReminder": {
+          "type": "object",
+          "description": "Oil change interval and last change km/date."
+        },
+        "finesSummary": {
+          "type": "object",
+          "description": "Summary consultation state for SIMIT fines."
+        },
+        "maintenanceReminders": {
+          "type": "array",
+          "description": "Bounded list (max 20) of upcoming maintenance reminders."
+        },
+        "authorizedTechnicalInfo": {
+          "type": "object",
+          "description": "Bounded authorized RUNT/Fasecolda technical attributes (transit authority, registration date, masked VIN/chassis/engine/serial, commercial value)."
+        },
+        "lookupHistory": {
+          "type": "array",
+          "description": "Bounded list (max 15) of consultation history entries for this vehicle."
         },
         "lastLookupAt": {
           "type": "string",
@@ -119,6 +394,625 @@
         "vehicleClass",
         "cityCode",
         "isPrimary",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "UserFine": {
+      "title": "UserFine",
+      "description": "Traffic fine or comparendo linked to the user's UID and vehicle plate.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "vehicleId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]*$"
+        },
+        "plate": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 6,
+          "pattern": "^[A-Z]{3}[0-9]{2}[A-Z0-9]?$"
+        },
+        "kind": {
+          "type": "string",
+          "enum": ["comparendo", "fotomulta", "multa_ejecutoriada"]
+        },
+        "comparendoNumber": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "infractionCode": {
+          "type": "string",
+          "maxLength": 24
+        },
+        "infractionDate": {
+          "type": "string",
+          "maxLength": 10
+        },
+        "notificationDate": {
+          "type": "string",
+          "maxLength": 10
+        },
+        "cityCode": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "location": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 400
+        },
+        "authorityName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "originalAmountCop": {
+          "type": "number"
+        },
+        "pendingAmountCop": {
+          "type": "number"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pendiente", "en_impugnacion", "acuerdo_pago", "curso_realizado", "pagado", "anulado"]
+        },
+        "paymentDeadline": {
+          "type": "string",
+          "maxLength": 10
+        },
+        "officialSourceLabel": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "paymentReference": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 400
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "plate",
+        "kind",
+        "comparendoNumber",
+        "originalAmountCop",
+        "pendingAmountCop",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "InsurancePolicy": {
+      "title": "InsurancePolicy",
+      "description": "SOAT, Todo Riesgo, or RC Extracontractual policy record (active or historical) linked to the user's UID.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "vehicleId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]*$"
+        },
+        "plate": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 6,
+          "pattern": "^[A-Z]{3}[0-9]{2}[A-Z0-9]?$"
+        },
+        "kind": {
+          "type": "string",
+          "enum": ["soat", "todo_riesgo", "rc_extracontractual"]
+        },
+        "coverageType": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "insurer": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "policyNumber": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "issueDate": {
+          "type": "string",
+          "maxLength": 10
+        },
+        "expiryDate": {
+          "type": "string",
+          "maxLength": 10
+        },
+        "alertDaysBefore": {
+          "type": "number"
+        },
+        "assistancePhone": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "deductibleNote": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending_query", "verified", "active", "expired", "historical"]
+        },
+        "sourceLabel": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "documentId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "plate",
+        "kind",
+        "insurer",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "MaintenanceEntry": {
+      "title": "MaintenanceEntry",
+      "description": "Vehicle maintenance record, RTM inspection, CDA/peritaje appointment, or linked automotive expense.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "vehicleId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]*$"
+        },
+        "plate": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 6,
+          "pattern": "^[A-Z]{3}[0-9]{2}[A-Z0-9]?$"
+        },
+        "entryKind": {
+          "type": "string",
+          "enum": ["maintenance", "rtm_inspection", "appointment", "expense", "refuel"]
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "category": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "date": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "km": {
+          "type": "number"
+        },
+        "costCop": {
+          "type": "number"
+        },
+        "providerName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "status": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "confirmationCode": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 400
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "plate",
+        "entryKind",
+        "title",
+        "date",
+        "costCop",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PurchasePayment": {
+      "title": "PurchasePayment",
+      "description": "Tracked purchase order or payment reference (SOAT, Todo Riesgo, Consulta Troppa, CDA/Peritaje, fines, taxes).",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "vehicleId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]*$"
+        },
+        "plate": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 6,
+          "pattern": "^[A-Z]{3}[0-9]{2}[A-Z0-9]?$"
+        },
+        "product": {
+          "type": "string",
+          "enum": ["soat", "todo_riesgo", "consulta_troppa", "historial_vehicular_premium", "rtm_cda", "peritaje", "multa", "impuesto", "otro"]
+        },
+        "providerId": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "providerName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "status": {
+          "type": "string",
+          "enum": ["redirected_to_provider", "pending_provider_validation", "policy_verified", "completed", "cancelled", "pendiente", "aprobado", "rechazado", "cancelado", "reembolsado"]
+        },
+        "channel": {
+          "type": "string",
+          "enum": ["external_official_portal", "authorized_api", "in_app_order", "onepay_checkout"]
+        },
+        "amountCop": {
+          "type": "number"
+        },
+        "currency": {
+          "type": "string",
+          "enum": ["COP", "USD"]
+        },
+        "externalReference": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 400
+        },
+        "transactionId": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "gateway": {
+          "type": "string",
+          "enum": ["onepay"]
+        },
+        "gatewayEnvironment": {
+          "type": "string",
+          "enum": ["sandbox", "production"]
+        },
+        "onepayPaymentId": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "onepayChargeId": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "paymentMethod": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "paymentLink": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "receiptNumber": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "reportId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "reportNumber": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "refundStatus": {
+          "type": "string",
+          "enum": ["none", "requested", "completed", "unsupported"]
+        },
+        "refundReason": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "reconciledAt": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "paidAt": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "plate",
+        "product",
+        "providerName",
+        "status",
+        "channel",
+        "amountCop",
+        "currency",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "VehicleHistoryRecord": {
+      "title": "VehicleHistoryRecord",
+      "description": "Time-bounded vehicle history summary from authorized APIs (RUNT/PlacAPI/SIMIT/Fasecolda) enforcing provider retention windows.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "vehicleId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]*$"
+        },
+        "plate": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 6,
+          "pattern": "^[A-Z]{3}[0-9]{2}[A-Z0-9]?$"
+        },
+        "sourceProvider": {
+          "type": "string",
+          "enum": ["placapi", "runt", "simit", "fasecolda", "soat", "rtm", "manual"]
+        },
+        "summaryTitle": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 140
+        },
+        "ownersCount": {
+          "type": "number"
+        },
+        "accidentsCount": {
+          "type": "number"
+        },
+        "legalAlertsCount": {
+          "type": "number"
+        },
+        "marketValueCop": {
+          "type": "number"
+        },
+        "soatRecordsCount": {
+          "type": "number"
+        },
+        "rtmRecordsCount": {
+          "type": "number"
+        },
+        "finesCount": {
+          "type": "number"
+        },
+        "retentionPolicyDays": {
+          "type": "number"
+        },
+        "expiresAt": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "consentVersion": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 32
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "plate",
+        "sourceProvider",
+        "summaryTitle",
+        "retentionPolicyDays",
+        "expiresAt",
+        "consentVersion",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PdfReportRecord": {
+      "title": "PdfReportRecord",
+      "description": "Verifiable metadata (SHA-256 hash, mime type, size, retention window) for PDF policies and Troppa vehicle reports without embedding raw binaries in Firestore.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "vehicleId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]*$"
+        },
+        "plate": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 6,
+          "pattern": "^[A-Z]{3}[0-9]{2}[A-Z0-9]?$"
+        },
+        "kind": {
+          "type": "string",
+          "enum": ["soat_pdf", "todo_riesgo_pdf", "rtm_pdf", "tarjeta_propiedad", "consulta_troppa_pdf", "comprobante_pago", "factura", "otro"]
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "fileName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "mimeType": {
+          "type": "string",
+          "enum": ["application/pdf", "image/jpeg", "image/png", "image/webp"]
+        },
+        "sizeBytes": {
+          "type": "number"
+        },
+        "sha256Hex": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 128
+        },
+        "storagePath": {
+          "type": "string",
+          "maxLength": 360
+        },
+        "storageBackend": {
+          "type": "string",
+          "enum": ["firebase_storage", "server_private_vault"]
+        },
+        "storageScope": {
+          "type": "string",
+          "enum": ["firebase_storage", "cloud_metadata_and_local_vault", "external_provider_link"]
+        },
+        "sourceProvider": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "reportNumber": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "verificationCode": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "reportStatus": {
+          "type": "string",
+          "enum": ["pending", "processing", "completed", "partial", "failed"]
+        },
+        "fileExists": {
+          "type": "boolean"
+        },
+        "savedToMyDocuments": {
+          "type": "boolean"
+        },
+        "vehicleLabel": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "consultedAt": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "sideImageStoragePath": {
+          "type": "string",
+          "maxLength": 320,
+          "pattern": "^users/[a-zA-Z0-9_\\-]+/[a-zA-Z0-9_./\\-]+$"
+        },
+        "expiresAt": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "plate",
+        "kind",
+        "label",
+        "fileName",
+        "mimeType",
+        "sizeBytes",
+        "sha256Hex",
+        "storageScope",
+        "expiresAt",
         "createdAt",
         "updatedAt"
       ]
@@ -145,12 +1039,15 @@
           "enum": [
             "soat_expiry",
             "rtm_expiry",
+            "license_expiry",
+            "all_risk_expiry",
             "new_fines",
             "fines_discount",
             "pico_y_placa",
             "vehicle_taxes",
             "document_change",
-            "preventive_maintenance"
+            "preventive_maintenance",
+            "payment_confirmed"
           ]
         },
         "dedupeKey": {
@@ -171,6 +1068,15 @@
         "severity": {
           "type": "string",
           "enum": ["green", "yellow", "red", "gray"]
+        },
+        "dueDate": {
+          "type": "string",
+          "maxLength": 10,
+          "description": "Optional YYYY-MM-DD expiration date associated with the scheduled reminder."
+        },
+        "leadDays": {
+          "type": "number",
+          "description": "Optional reminder lead-day milestone (0, 1, 3, 7, 15, or 30)."
         },
         "read": {
           "type": "boolean"
@@ -194,7 +1100,7 @@
     },
     "VehicleLookupAudit": {
       "title": "VehicleLookupAudit",
-      "description": "Ley 1581 privacy-safe audit record of vehicular lookup (never stores raw document numbers).",
+      "description": "Ley 1581 privacy-safe audit record of authorized API consultations with provider retention window (never stores raw document numbers).",
       "type": "object",
       "properties": {
         "ownerId": {
@@ -213,6 +1119,10 @@
           "minLength": 4,
           "maxLength": 32
         },
+        "providerName": {
+          "type": "string",
+          "maxLength": 64
+        },
         "sourcesCount": {
           "type": "number"
         },
@@ -220,6 +1130,13 @@
           "type": "string",
           "minLength": 2,
           "maxLength": 32
+        },
+        "retentionDays": {
+          "type": "number"
+        },
+        "expiresAt": {
+          "type": "string",
+          "maxLength": 40
         },
         "createdAt": {
           "type": "string",
@@ -234,16 +1151,468 @@
         "consentVersion",
         "createdAt"
       ]
+    },
+    "TroppiConversation": {
+      "title": "TroppiConversation",
+      "description": "Troppi assistant conversation persisted ONLY when user privacySettings.saveTroppiConversations is enabled, with bounded message list and retention expiry.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "vehicleId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]*$"
+        },
+        "plate": {
+          "type": "string",
+          "maxLength": 6,
+          "pattern": "^([A-Z]{3}[0-9]{2}[A-Z0-9]?)?$"
+        },
+        "messages": {
+          "type": "array",
+          "description": "Bounded list (1..40) of conversation turns with Troppi."
+        },
+        "retentionDays": {
+          "type": "number"
+        },
+        "expiresAt": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "title",
+        "messages",
+        "retentionDays",
+        "expiresAt",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "UserFileAsset": {
+      "title": "UserFileAsset",
+      "description": "Private user file manifest organized by UID and vehicleId (profile photos, real vehicle photos, transparent WebP side renders, PDF reports, payment receipts, invoices, and policies).",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "vehicleId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]*$"
+        },
+        "plate": {
+          "type": "string",
+          "maxLength": 6,
+          "pattern": "^([A-Z]{3}[0-9]{2}[A-Z0-9]?)?$"
+        },
+        "category": {
+          "type": "string",
+          "enum": [
+            "profile_photo",
+            "vehicle_photo",
+            "vehicle_side_render",
+            "soat_pdf",
+            "todo_riesgo_pdf",
+            "rtm_pdf",
+            "tarjeta_propiedad",
+            "consulta_troppa_pdf",
+            "comprobante_pago",
+            "factura",
+            "otro"
+          ]
+        },
+        "storagePath": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 360,
+          "pattern": "^users/[a-zA-Z0-9_\\-]+/[a-zA-Z0-9_./\\-]+$"
+        },
+        "storageBackend": {
+          "type": "string",
+          "enum": ["firebase_storage", "server_private_vault"]
+        },
+        "fileName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "contentType": {
+          "type": "string",
+          "enum": ["image/webp", "image/png", "image/jpeg", "application/pdf"]
+        },
+        "sizeBytes": {
+          "type": "number"
+        },
+        "sha256Hex": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 128
+        },
+        "hasTransparency": {
+          "type": "boolean"
+        },
+        "width": {
+          "type": "number"
+        },
+        "height": {
+          "type": "number"
+        },
+        "renderKey": {
+          "type": "string",
+          "maxLength": 96
+        },
+        "expiresAt": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "category",
+        "storagePath",
+        "storageBackend",
+        "fileName",
+        "contentType",
+        "sizeBytes",
+        "sha256Hex",
+        "hasTransparency",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PremiumVehicleHistory": {
+      "title": "PremiumVehicleHistory",
+      "description": "Permanent 16-section Historial Vehicular Premium report consolidated via VehicleIntelligenceService (PlacAPI + Verifik), PII-scrubbed and retention-bounded per provider terms.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "vehicleId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]*$"
+        },
+        "reportId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "plate": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 6,
+          "pattern": "^[A-Z]{3}[0-9]{2}[A-Z0-9]?$"
+        },
+        "vehicleType": {
+          "type": "string",
+          "enum": ["carro", "moto"]
+        },
+        "brand": { "type": "string", "maxLength": 60 },
+        "line": { "type": "string", "maxLength": 60 },
+        "model": { "type": "string", "maxLength": 60 },
+        "year": { "type": "string", "maxLength": 16 },
+        "color": { "type": "string", "maxLength": 40 },
+        "sideImageStoragePath": {
+          "type": "string",
+          "maxLength": 320,
+          "pattern": "^users/[a-zA-Z0-9_\\-]+/[a-zA-Z0-9_./\\-]+$"
+        },
+        "consultedAt": { "type": "string", "maxLength": 40 },
+        "updatedAtSource": { "type": "string", "maxLength": 40 },
+        "completeness": {
+          "type": "string",
+          "enum": ["complete", "partial", "unavailable"]
+        },
+        "isPartial": { "type": "boolean" },
+        "overallStatus": {
+          "type": "string",
+          "enum": ["verified", "stale", "unavailable", "query_error"]
+        },
+        "statusBreakdown": { "type": "object" },
+        "effectiveRetentionDays": { "type": "number" },
+        "expiresAt": { "type": "string", "maxLength": 40 },
+        "thirdPartyPiiProtected": { "type": "boolean" },
+        "providerRetentions": { "type": "array" },
+        "providers": { "type": "array" },
+        "inconsistencies": { "type": "array" },
+        "sections": { "type": "array" },
+        "timeline": {
+          "type": "object",
+          "description": "Chronological vehicle lifecycle timeline (max 80 events across 10 authorized categories) with confirmed-only anonymized ownership count and tenures (max 25) and thirdPartyPiiProtected=true."
+        },
+        "pdfReport": {
+          "type": "object",
+          "description": "Private cloud storage reference and integrity metadata (reportNumber, fileName, UID-scoped storagePath, storageBackend, sizeBytes, sha256Hex, verificationCode, expiresAt) for the auto-generated A4 corporate PDF report."
+        },
+        "consentVersion": { "type": "string", "minLength": 2, "maxLength": 32 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId",
+        "reportId",
+        "plate",
+        "vehicleType",
+        "brand",
+        "line",
+        "model",
+        "year",
+        "color",
+        "consultedAt",
+        "updatedAtSource",
+        "completeness",
+        "isPartial",
+        "overallStatus",
+        "statusBreakdown",
+        "effectiveRetentionDays",
+        "expiresAt",
+        "thirdPartyPiiProtected",
+        "providerRetentions",
+        "providers",
+        "inconsistencies",
+        "sections",
+        "consentVersion",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ProviderQueryCacheRecord": {
+      "title": "ProviderQueryCacheRecord",
+      "description": "Intelligent provider query cache and cost/credit audit record for PlacAPI, Verifik, and future Troppa providers with independent domain refresh policies and contractual retention expiration.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "vehicleId": { "type": "string", "minLength": 0, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]*$" },
+        "plate": { "type": "string", "minLength": 5, "maxLength": 6, "pattern": "^[A-Z]{3}[0-9]{2}[A-Z0-9]?$" },
+        "providerId": { "type": "string", "minLength": 2, "maxLength": 48, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "providerName": { "type": "string", "minLength": 2, "maxLength": 96 },
+        "endpoint": { "type": "string", "minLength": 1, "maxLength": 120, "pattern": "^/[a-zA-Z0-9/_.-]*$" },
+        "domain": {
+          "type": "string",
+          "enum": [
+            "pico_y_placa",
+            "fines_simit",
+            "soat",
+            "rtm",
+            "taxes",
+            "commercial_valuation",
+            "technical_specs",
+            "ownership_history",
+            "accidents_claims",
+            "liens_embargoes_pledges",
+            "driver_license",
+            "full_intelligence"
+          ]
+        },
+        "authorizedResult": { "type": "object" },
+        "queriedAt": { "type": "string", "minLength": 10, "maxLength": 40 },
+        "sourceUpdatedAt": { "type": "string", "minLength": 10, "maxLength": 40 },
+        "verificationStatus": {
+          "type": "string",
+          "enum": ["verified", "stale", "unavailable", "query_error"]
+        },
+        "creditsConsumed": { "type": "number" },
+        "queryCostCop": { "type": "number" },
+        "costCurrency": { "type": "string", "enum": ["COP"] },
+        "expiresAt": { "type": "string", "minLength": 10, "maxLength": 40 },
+        "retentionPolicyDays": { "type": "number" },
+        "staleAfterAt": { "type": "string", "minLength": 10, "maxLength": 40 },
+        "triggerMode": { "type": "string", "enum": ["manual", "scheduled", "initial"] },
+        "servedFromCache": { "type": "boolean" },
+        "deduplicatedReason": {
+          "type": "string",
+          "enum": ["none", "cache_hit", "in_flight_coalesced", "cooldown_guard"]
+        },
+        "consentVersion": { "type": "string", "minLength": 2, "maxLength": 32 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "uid",
+        "ownerId",
+        "vehicleId",
+        "plate",
+        "providerId",
+        "providerName",
+        "endpoint",
+        "domain",
+        "authorizedResult",
+        "queriedAt",
+        "sourceUpdatedAt",
+        "verificationStatus",
+        "creditsConsumed",
+        "queryCostCop",
+        "costCurrency",
+        "expiresAt",
+        "retentionPolicyDays",
+        "staleAfterAt",
+        "triggerMode",
+        "servedFromCache",
+        "deduplicatedReason",
+        "consentVersion",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "UserLegalBookmark": {
+      "title": "UserLegalBookmark",
+      "description": "User-saved Colombian traffic law article or favorite Troppi legal query linked strictly to Google UID (references centralized KB without duplicating legal texts per user).",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "kind": { "type": "string", "enum": ["article", "favorite_query"] },
+        "recordId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]*$" },
+        "normCitation": { "type": "string", "minLength": 2, "maxLength": 180 },
+        "articleNumber": { "type": "string", "maxLength": 48 },
+        "question": { "type": "string", "maxLength": 240 },
+        "summary": { "type": "string", "minLength": 2, "maxLength": 600 },
+        "officialSourceUrl": { "type": "string", "minLength": 10, "maxLength": 500 },
+        "jurisdictionCity": { "type": "string", "minLength": 2, "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId",
+        "kind",
+        "normCitation",
+        "summary",
+        "officialSourceUrl",
+        "jurisdictionCity",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "UserLegalProcedureDoc": {
+      "title": "UserLegalProcedureDoc",
+      "description": "User-authorized traffic rights draft document, comparendo analysis, or legal procedure consultation persisted privately under the user's Google account UID. Never auto-submitted to authorities (submittedToAuthority is strictly false).",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "docCategory": {
+          "type": "string",
+          "enum": ["draft_document", "comparendo_analysis", "procedure_consultation"]
+        },
+        "draftType": {
+          "type": "string",
+          "enum": ["derecho_peticion", "solicitud_informacion", "solicitud_audiencia", "recurso_administrativo"]
+        },
+        "title": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "authorityName": { "type": "string", "maxLength": 160 },
+        "city": { "type": "string", "minLength": 2, "maxLength": 40 },
+        "plate": { "type": "string", "maxLength": 6, "pattern": "^([A-Z]{3}[0-9]{2}[A-Z0-9]?)?$" },
+        "comparendoNumber": { "type": "string", "maxLength": 64 },
+        "infractionCode": { "type": "string", "maxLength": 24 },
+        "infractionDate": { "type": "string", "maxLength": 10 },
+        "summary": { "type": "string", "minLength": 2, "maxLength": 600 },
+        "contentText": { "type": "string", "minLength": 10, "maxLength": 12000 },
+        "citationsSummary": {
+          "type": "array",
+          "description": "Bounded list (max 12) of verified legal citations from TroppiLegalIntelligenceService."
+        },
+        "officialSourceUrls": {
+          "type": "array",
+          "description": "Bounded list (max 12) of official .gov.co source URLs."
+        },
+        "submittedToAuthority": { "type": "boolean" },
+        "authorizedByUserAt": { "type": "string", "minLength": 10, "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId",
+        "docCategory",
+        "title",
+        "authorityName",
+        "city",
+        "plate",
+        "comparendoNumber",
+        "infractionCode",
+        "infractionDate",
+        "summary",
+        "contentText",
+        "citationsSummary",
+        "officialSourceUrls",
+        "submittedToAuthority",
+        "authorizedByUserAt",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
     "/users/{userId}": {
       "schema": { "$ref": "#/entities/UserProfile" },
-      "description": "Private user profile, Ley 1581 consent state, and notification lead-day preferences."
+      "description": "Private user profile, permanent UID, driver license/all-risk docs, selected vehicle, preferences, and Ley 1581 privacy/retention settings."
     },
     "/users/{userId}/vehicles/{vehicleId}": {
       "schema": { "$ref": "#/entities/UserVehicle" },
-      "description": "User's registered vehicles with source-verified obligation dates and masked identifiers."
+      "description": "User's registered cars and motorcycles with plates, technical specs, images, SOAT/RTM, taxes, odometer, oil, and reminders."
+    },
+    "/users/{userId}/fines/{fineId}": {
+      "schema": { "$ref": "#/entities/UserFine" },
+      "description": "Traffic fines and comparendos linked to the user's UID and vehicle plate."
+    },
+    "/users/{userId}/insurancePolicies/{policyId}": {
+      "schema": { "$ref": "#/entities/InsurancePolicy" },
+      "description": "SOAT, Todo Riesgo, and RC insurance policies (active and historical)."
+    },
+    "/users/{userId}/maintenances/{maintenanceId}": {
+      "schema": { "$ref": "#/entities/MaintenanceEntry" },
+      "description": "Maintenance logs, RTM inspections, CDA/peritaje appointments, and vehicular expenses."
+    },
+    "/users/{userId}/purchases/{purchaseId}": {
+      "schema": { "$ref": "#/entities/PurchasePayment" },
+      "description": "Purchase orders and payment tracking records for SOAT, insurance, reports, and procedures."
+    },
+    "/users/{userId}/vehicleHistories/{historyId}": {
+      "schema": { "$ref": "#/entities/VehicleHistoryRecord" },
+      "description": "Time-bounded vehicle history summaries from authorized providers enforcing retention limits."
+    },
+    "/users/{userId}/premiumHistories/{reportId}": {
+      "schema": { "$ref": "#/entities/PremiumVehicleHistory" },
+      "description": "Permanent 16-section Historial Vehicular Premium reports consolidated from PlacAPI and Verifik respecting provider retention terms."
+    },
+    "/users/{userId}/pdfReports/{reportId}": {
+      "schema": { "$ref": "#/entities/PdfReportRecord" },
+      "description": "Verifiable metadata for PDF policies and Troppa vehicle reports with retention timestamps."
     },
     "/users/{userId}/notifications/{notificationId}": {
       "schema": { "$ref": "#/entities/VehicleNotification" },
@@ -251,7 +1620,27 @@
     },
     "/users/{userId}/lookupAudits/{auditId}": {
       "schema": { "$ref": "#/entities/VehicleLookupAudit" },
-      "description": "Privacy-safe audit trail of integral vehicle lookups without raw PII."
+      "description": "Privacy-safe audit trail of authorized API lookups without raw PII."
+    },
+    "/users/{userId}/troppiConversations/{conversationId}": {
+      "schema": { "$ref": "#/entities/TroppiConversation" },
+      "description": "Troppi assistant conversations persisted only when permitted by user privacySettings."
+    },
+    "/users/{userId}/files/{fileId}": {
+      "schema": { "$ref": "#/entities/UserFileAsset" },
+      "description": "Private file manifest organized by UID and vehicleId for profile photos, transparent WebP vehicle images, PDF reports, policies, receipts, and invoices."
+    },
+    "/users/{userId}/providerQueryCache/{cacheId}": {
+      "schema": { "$ref": "#/entities/ProviderQueryCacheRecord" },
+      "description": "Per-user intelligent cache and credit/cost audit records for PlacAPI, Verifik, and future Troppa providers enforcing contractual expiration and zero-credit startup."
+    },
+    "/users/{userId}/legalBookmarks/{bookmarkId}": {
+      "schema": { "$ref": "#/entities/UserLegalBookmark" },
+      "description": "Per-UID saved traffic law articles and favorite Troppi legal queries synchronized across devices."
+    },
+    "/users/{userId}/legalDocuments/{docId}": {
+      "schema": { "$ref": "#/entities/UserLegalProcedureDoc" },
+      "description": "Per-UID user-authorized legal drafts, comparendo analyses, and traffic rights consultations synchronized across devices (never auto-submitted to authorities)."
     }
   }
 }

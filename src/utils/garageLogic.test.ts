@@ -198,3 +198,109 @@ test('multi-vehicle CRUD prevents duplicates, updates cleanly, deletes safely, a
   assert.equal(garage.vehicles.length, 1);
   assert.equal(garage.activeVehicleId, car.id);
 });
+
+test('garage stores all 15 vehicle attributes, blocks plate collisions on update, and merges cloud + local without duplicates', async () => {
+  const {
+    appendVehicleLookupHistory,
+    deduplicateGarageVehiclesByPlate,
+    hasDuplicatePlateInGarage,
+    mergeCloudAndLocalGarage,
+  } = await import('./garageLogic');
+
+  let garage = createEmptyVirtualGarage();
+  const car = createVehicleByPlate({
+    plate: 'ABC123',
+    type: 'carro',
+    city: 'bogota',
+    brand: 'Mazda',
+    model: 'CX-30',
+    line: 'Grand Touring LX',
+    year: '2025',
+    color: 'Gris Polimetal',
+    displacementCc: '2000',
+    vehicleClassLabel: 'Camioneta / SUV',
+    bodywork: 'SUV',
+    fuelType: 'Híbrido',
+    powertrain: 'hibrido',
+    sideImageStoragePath: 'users/uid_1/vehicles/veh_1/side_render/side.webp',
+    authorizedTechnicalInfo: {
+      organismoTransito: 'SDM Bogotá',
+      fechaMatricula: '2024-08-12',
+      estadoVehiculo: 'ACTIVO',
+      maskedVin: '3MVDM***9812',
+      valorComercialFasecolda: 132000000,
+      sourceProvider: 'placapi',
+    },
+    lookupHistory: [
+      {
+        id: 'hist_1',
+        consultedAt: '2026-12-01T10:00:00.000Z',
+        provider: 'placapi',
+        summary: 'Consulta integral RUNT + SIMIT + Fasecolda',
+        cached: false,
+        sourcesCount: 6,
+      },
+    ],
+  });
+  const moto = createVehicleByPlate({
+    plate: 'MTR89G',
+    type: 'moto',
+    city: 'medellin',
+    brand: 'Yamaha',
+    model: 'MT-03',
+    line: 'ABS',
+    year: '2024',
+    color: 'Azul Racing',
+    displacementCc: '321',
+    vehicleClassLabel: 'Motocicleta',
+    bodywork: 'Naked',
+    fuelType: 'Gasolina',
+  });
+
+  garage = addVehicleToGarage(garage, car).next;
+  garage = addVehicleToGarage(garage, moto).next;
+  assert.equal(garage.vehicles.length, 2);
+  assert.equal(hasDuplicatePlateInGarage(garage, 'abc-123'), true);
+  assert.equal(hasDuplicatePlateInGarage(garage, 'abc-123', car.id), false);
+
+  // Attempting to mutate moto's plate to car's existing plate MUST keep moto's original plate
+  const attemptedCollision = updateGarageVehicle(garage, moto.id, (v) => ({
+    ...v,
+    plate: 'ABC123',
+    meta: {
+      ...v.meta,
+      lookupHistory: appendVehicleLookupHistory(v.meta.lookupHistory, {
+        consultedAt: '2026-12-10T12:00:00.000Z',
+        provider: 'placapi',
+        summary: 'Consulta moto',
+        cached: true,
+        sourcesCount: 4,
+      }),
+    },
+  }));
+  const updatedMoto = attemptedCollision.vehicles.find((v) => v.id === moto.id)!;
+  assert.equal(updatedMoto.plate, 'MTR89G');
+  assert.equal(updatedMoto.profile.vehicle.plate, 'MTR89G');
+  assert.ok(updatedMoto.updatedAt);
+  assert.equal(updatedMoto.meta.lookupHistory?.length, 1);
+
+  // Deduplication keeps latest updatedAt per plate
+  const olderCar = { ...car, id: 'veh_old', updatedAt: '2026-01-01T00:00:00.000Z', meta: { ...car.meta, color: 'Viejo' } };
+  const newerCar = { ...car, id: 'veh_new', updatedAt: '2026-12-15T00:00:00.000Z', meta: { ...car.meta, color: 'Nuevo' } };
+  const deduped = deduplicateGarageVehiclesByPlate([olderCar, newerCar, moto]);
+  assert.equal(deduped.length, 2);
+  assert.equal(deduped[0].meta.color, 'Nuevo');
+
+  // Cloud + Local merge: cloud wins on duplicate plate, non-duplicate local vehicle preserved
+  const cloudGarage = addVehicleToGarage(createEmptyVirtualGarage(), newerCar).next;
+  const localGarage = addVehicleToGarage(
+    addVehicleToGarage(createEmptyVirtualGarage(), olderCar).next,
+    moto
+  ).next;
+  const merged = mergeCloudAndLocalGarage(cloudGarage, localGarage);
+  assert.equal(merged.vehicles.length, 2);
+  assert.equal(merged.vehicles.find((v) => v.plate === 'ABC123')?.meta.color, 'Nuevo');
+  assert.equal(merged.vehicles.find((v) => v.plate === 'MTR89G')?.profile.vehicle.brand, 'Yamaha');
+  assert.equal(merged.activeVehicleId, newerCar.id);
+});
+

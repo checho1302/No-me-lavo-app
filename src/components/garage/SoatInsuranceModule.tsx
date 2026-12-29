@@ -42,8 +42,10 @@ import {
 import {
   deleteDocumentFromVault,
   downloadDocumentFromVault,
+  downloadPrivateFileFromUrl,
   storeDocumentInVault,
 } from '../../utils/documentVault';
+import { useFirebaseAuth } from '../../contexts/FirebaseAuthContext';
 import {
   formatShortDisplayDate,
   generateLocalId,
@@ -102,6 +104,7 @@ interface CheckoutApiResponse {
 interface SoatInsuranceModuleProps {
   vehicle: GarageVehicleRecord;
   onSyncVehicleSoat: (update: { expiryDate: string | null; insurer: string }) => void;
+  soatOnly?: boolean;
 }
 
 const ALERT_DAY_OPTIONS = [30, 15, 7, 1] as const;
@@ -109,10 +112,48 @@ const ALERT_DAY_OPTIONS = [30, 15, 7, 1] as const;
 export const SoatInsuranceModule: React.FC<SoatInsuranceModuleProps> = ({
   vehicle,
   onSyncVehicleSoat,
+  soatOnly = false,
 }) => {
+  const {
+    user: firebaseUser,
+    cloudData,
+    cloudSyncRevision,
+    syncInsuranceStore,
+    uploadPrivateFile,
+    resolvePrivateFile,
+    deletePrivateFile,
+  } = useFirebaseAuth();
   const [section, setSection] = useState<InsuranceSection>('soat');
-  const [store, setStore] = useState(() => loadInsuranceStore());
+  const [store, setStore] = useState(() =>
+    firebaseUser && cloudData?.insuranceStore ? cloudData.insuranceStore : loadInsuranceStore()
+  );
+  const hydratedInsuranceUidRef = useRef<string | null>(
+    firebaseUser && cloudData?.uid === firebaseUser.uid ? cloudData.uid : null
+  );
+  const lastInsuranceRevRef = useRef<number>(cloudSyncRevision);
   const [providers, setProviders] = useState<InsuranceProviderInfo[]>(COLOMBIA_INSURERS_CATALOG);
+
+  useEffect(() => {
+    if (!firebaseUser) {
+      if (hydratedInsuranceUidRef.current !== null) {
+        hydratedInsuranceUidRef.current = null;
+        lastInsuranceRevRef.current = 0;
+        setStore(loadInsuranceStore());
+      }
+      return;
+    }
+    if (cloudData && cloudData.uid === firebaseUser.uid) {
+      const isInitial = hydratedInsuranceUidRef.current !== cloudData.uid;
+      const isRemoteRev = !isInitial && lastInsuranceRevRef.current !== cloudSyncRevision;
+      if (isInitial || isRemoteRev) {
+        hydratedInsuranceUidRef.current = cloudData.uid;
+        lastInsuranceRevRef.current = cloudSyncRevision;
+        if (Object.keys(cloudData.insuranceStore.byPlate).length > 0 || isRemoteRev) {
+          setStore(cloudData.insuranceStore);
+        }
+      }
+    }
+  }, [firebaseUser, cloudData, cloudSyncRevision]);
 
   const vehicleInsurance = useMemo(
     () =>
@@ -126,7 +167,11 @@ export const SoatInsuranceModule: React.FC<SoatInsuranceModuleProps> = ({
   const persistVehicleInsurance = (next: VehicleInsuranceState) => {
     setStore((prev) => {
       const updated = updateVehicleInsuranceState(prev, vehicle.plate, next);
-      saveInsuranceStore(updated);
+      if (firebaseUser) {
+        syncInsuranceStore(updated);
+      } else {
+        saveInsuranceStore(updated);
+      }
       return updated;
     });
   };
@@ -158,7 +203,13 @@ export const SoatInsuranceModule: React.FC<SoatInsuranceModuleProps> = ({
     setLookupResult(null);
     setQuoteResult(null);
     setCheckoutNotice(null);
-  }, [vehicle.plate]);
+    setQuoteCc(vehicle.profile.vehicle.displacementCc || '');
+    setSoatFormOpen(false);
+    setSoatFormError(null);
+    setTrFormOpen(false);
+    setTrError(null);
+    setVaultFeedback(null);
+  }, [vehicle.id, vehicle.plate, vehicle.profile.vehicle.displacementCc]);
 
   // --- Manual SOAT record form ---
   const [soatFormOpen, setSoatFormOpen] = useState(false);
@@ -214,10 +265,10 @@ export const SoatInsuranceModule: React.FC<SoatInsuranceModuleProps> = ({
     [vehicleInsurance.soat, vehicleInsurance.alertConfig]
   );
 
-  const activeAlerts = useMemo(
-    () => evaluateAllVehicleInsuranceAlerts(vehicleInsurance),
-    [vehicleInsurance]
-  );
+  const activeAlerts = useMemo(() => {
+    const all = evaluateAllVehicleInsuranceAlerts(vehicleInsurance);
+    return soatOnly ? all.filter((a) => a.kind === 'soat') : all;
+  }, [vehicleInsurance, soatOnly]);
 
   const linkedSoatDoc = useMemo(
     () =>
@@ -492,10 +543,37 @@ export const SoatInsuranceModule: React.FC<SoatInsuranceModuleProps> = ({
         return;
       }
 
-      const nextDocs = [res.meta, ...vehicleInsurance.documentsMeta];
+      let finalMeta = res.meta;
+      let syncedToPrivateCloud = false;
+      if (firebaseUser) {
+        try {
+          const uploaded = await uploadPrivateFile({
+            vehicleId: vehicle.id,
+            plate: vehicle.plate,
+            category: vaultDocKind,
+            file,
+            fileName: res.meta.fileName,
+            fileId: res.meta.id,
+            removeBackground: false,
+          });
+          if (uploaded) {
+            syncedToPrivateCloud = true;
+            finalMeta = {
+              ...res.meta,
+              fileName: uploaded.record.fileName,
+              sizeBytes: uploaded.record.sizeBytes,
+              sha256Hex: uploaded.record.sha256Hex,
+            };
+          }
+        } catch {
+          // Local vault copy remains available while offline
+        }
+      }
+
+      const nextDocs = [finalMeta, ...vehicleInsurance.documentsMeta];
       const nextSoat =
         vaultDocKind === 'soat_pdf'
-          ? { ...vehicleInsurance.soat, documentId: res.meta.id }
+          ? { ...vehicleInsurance.soat, documentId: finalMeta.id }
           : vehicleInsurance.soat;
 
       persistVehicleInsurance({
@@ -506,7 +584,9 @@ export const SoatInsuranceModule: React.FC<SoatInsuranceModuleProps> = ({
       setVaultLabel('');
       setVaultFeedback({
         type: 'ok',
-        text: `Documento "${res.meta.label}" guardado en la bóveda local con verificación SHA-256.`,
+        text: syncedToPrivateCloud
+          ? `Documento "${finalMeta.label}" guardado de forma privada en la nube con verificación SHA-256.`
+          : `Documento "${finalMeta.label}" guardado en la bóveda local con verificación SHA-256.`,
       });
     } finally {
       setVaultBusy(false);
@@ -514,27 +594,58 @@ export const SoatInsuranceModule: React.FC<SoatInsuranceModuleProps> = ({
     }
   };
 
-  const handleDownloadVaultDoc = async (doc: StoredDocumentMeta) => {
-    const res = await downloadDocumentFromVault(doc.id, doc.fileName);
-    if (!res.ok) {
-      setVaultFeedback({
-        type: 'error',
-        text: res.error ?? 'No fue posible descargar el documento.',
-      });
+  const handleDownloadVaultDoc = async (docItem: StoredDocumentMeta) => {
+    const res = await downloadDocumentFromVault(docItem.id, docItem.fileName);
+    if (res.ok) return;
+
+    // Cross-device private cloud recovery via authorized temporary link
+    if (firebaseUser && cloudData?.filesManifest) {
+      const manifestMatch = cloudData.filesManifest.find(
+        (f) => f.id === docItem.id || (docItem.sha256Hex && f.sha256Hex === docItem.sha256Hex)
+      );
+      if (manifestMatch) {
+        const tempUrl = await resolvePrivateFile({
+          storagePath: manifestMatch.storagePath,
+          storageBackend: manifestMatch.storageBackend,
+          sha256Hex: manifestMatch.sha256Hex,
+        });
+        if (tempUrl) {
+          const cloudRes = await downloadPrivateFileFromUrl(tempUrl, docItem.fileName);
+          if (cloudRes.ok) return;
+        }
+      }
     }
+
+    setVaultFeedback({
+      type: 'error',
+      text: res.error ?? 'No fue posible descargar el documento.',
+    });
   };
 
-  const handleDeleteVaultDoc = async (doc: StoredDocumentMeta) => {
-    await deleteDocumentFromVault(doc.id);
+  const handleDeleteVaultDoc = async (docItem: StoredDocumentMeta) => {
+    await deleteDocumentFromVault(docItem.id);
+    if (firebaseUser && cloudData?.filesManifest) {
+      const manifestMatch = cloudData.filesManifest.find(
+        (f) => f.id === docItem.id || (docItem.sha256Hex && f.sha256Hex === docItem.sha256Hex)
+      );
+      if (manifestMatch) {
+        await deletePrivateFile({
+          fileId: manifestMatch.id,
+          storagePath: manifestMatch.storagePath,
+          storageBackend: manifestMatch.storageBackend,
+          sha256Hex: manifestMatch.sha256Hex,
+        });
+      }
+    }
     persistVehicleInsurance({
       ...vehicleInsurance,
       soat:
-        vehicleInsurance.soat.documentId === doc.id
+        vehicleInsurance.soat.documentId === docItem.id
           ? { ...vehicleInsurance.soat, documentId: null }
           : vehicleInsurance.soat,
-      documentsMeta: vehicleInsurance.documentsMeta.filter((d) => d.id !== doc.id),
+      documentsMeta: vehicleInsurance.documentsMeta.filter((d) => d.id !== docItem.id),
     });
-    setVaultFeedback({ type: 'ok', text: `Documento "${doc.label}" eliminado de la bóveda.` });
+    setVaultFeedback({ type: 'ok', text: `Documento "${docItem.label}" eliminado de la bóveda.` });
   };
 
   return (
@@ -542,15 +653,19 @@ export const SoatInsuranceModule: React.FC<SoatInsuranceModuleProps> = ({
       {/* Sub-navigation inside SOAT y Seguros */}
       <div
         role="tablist"
-        aria-label="Secciones del módulo SOAT y seguros"
-        className="grid grid-cols-2 sm:grid-cols-4 gap-1 p-1 rounded-2xl sm:rounded-full liquid-glass-chip"
+        aria-label="Secciones del módulo SOAT"
+        className={`grid ${
+          soatOnly ? 'grid-cols-3' : 'grid-cols-2 sm:grid-cols-4'
+        } gap-1 p-1 rounded-2xl sm:rounded-full liquid-glass-chip`}
       >
         {(
           [
-            { id: 'soat', label: 'SOAT y Consulta', icon: ShieldCheck },
-            { id: 'cotizar', label: 'Cotizar y Comprar', icon: ShoppingBag },
-            { id: 'todo_riesgo', label: 'Todo Riesgo', icon: Shield },
-            { id: 'boveda', label: 'Historial y Bóveda', icon: FileLock2 },
+            { id: 'soat', label: soatOnly ? 'Mi SOAT' : 'SOAT y Consulta', icon: ShieldCheck },
+            { id: 'cotizar', label: soatOnly ? 'Cotizar' : 'Cotizar y Comprar', icon: ShoppingBag },
+            ...(!soatOnly
+              ? ([{ id: 'todo_riesgo', label: 'Todo Riesgo', icon: Shield }] as const)
+              : []),
+            { id: 'boveda', label: soatOnly ? 'Pólizas' : 'Historial y Bóveda', icon: FileLock2 },
           ] as const
         ).map((tab) => {
           const Icon = tab.icon;

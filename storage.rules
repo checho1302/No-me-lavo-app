@@ -1,0 +1,30 @@
+rules_version = '2';
+
+service firebase.storage {
+  match /b/{bucket}/o {
+    // Default deny-all safety net: zero public files
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+
+    function isVerifiedOwner(userId) {
+      return request.auth != null &&
+        request.auth.token.email_verified == true &&
+        request.auth.uid == userId;
+    }
+
+    function isAllowedTroppaMedia() {
+      return request.resource != null &&
+        request.resource.size > 0 &&
+        request.resource.size <= 10 * 1024 * 1024 &&
+        request.resource.contentType.matches('^(image/webp|image/png|image/jpeg|application/pdf)$');
+    }
+
+    // Strict per-user private storage organized by UID and vehicleId
+    match /users/{userId}/{allPaths=**} {
+      allow read: if isVerifiedOwner(userId);
+      allow create, update: if isVerifiedOwner(userId) && isAllowedTroppaMedia();
+      allow delete: if isVerifiedOwner(userId);
+    }
+  }
+}

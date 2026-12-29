@@ -1,24 +1,19 @@
 rules_version = '2';
-
 service cloud.firestore {
   match /databases/{database}/documents {
-    // Pillar 1: Global Deny-All Safety Net
+
+    // =========================================================================
+    // GLOBAL DEFAULT DENY SAFETY NET
+    // =========================================================================
     match /{document=**} {
       allow read, write: if false;
     }
 
-    // --- Reusable Hardened Primitives ---
-    function isValidId(id) {
-      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
-    }
-
-    function incoming() {
-      return request.resource.data;
-    }
-
-    function existing() {
-      return resource.data;
-    }
+    // =========================================================================
+    // GLOBAL PRIMITIVES & IDENTITY HELPERS (THE EIGHT PILLARS)
+    // =========================================================================
+    function incoming() { return request.resource.data; }
+    function existing() { return resource.data; }
 
     function isSignedIn() {
       return request.auth != null;
@@ -28,13 +23,36 @@ service cloud.firestore {
       return isSignedIn() && request.auth.token.email_verified == true;
     }
 
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isOptionalId(val) {
+      return val is string && val.size() <= 128 && val.matches('^[a-zA-Z0-9_\\-]*$');
+    }
+
     function isOwner(userId) {
       return isVerifiedUser() && request.auth.uid == userId;
     }
 
-    function isAdmin() {
-      return isVerifiedUser() &&
-        request.auth.token.email == 'sergiostevenrodriguezleon@gmail.com';
+    function isValidPlate(plate) {
+      return plate is string && plate.size() >= 5 && plate.size() <= 6 && plate.matches('^[A-Z]{3}[0-9]{2}[A-Z0-9]?$');
+    }
+
+    function isOptionalPlate(plate) {
+      return plate is string && plate.size() <= 6 && (plate.size() == 0 || plate.matches('^[A-Z]{3}[0-9]{2}[A-Z0-9]?$'));
+    }
+
+    function isValidPhotoUrl(url) {
+      return url is string && url.size() <= 500 && (url.size() == 0 || url.matches('^https?://.+$'));
+    }
+
+    function isValidVehicleImageUrl(url) {
+      return url is string && url.size() <= 500 && (url.size() == 0 || url.matches('^(https?://.+|/[a-zA-Z0-9_./\\-]+)$'));
+    }
+
+    function isValidEmail(email) {
+      return email is string && email.size() <= 254 && (email.size() == 0 || email.matches('^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$'));
     }
 
     function parentUserExists(userId) {
@@ -42,215 +60,2082 @@ service cloud.firestore {
         get(/databases/$(database)/documents/users/$(userId)).data.ownerId == userId;
     }
 
-    // --- Standalone Validation Blueprints (Synced Verbatim with firebase-blueprint.json) ---
-    function isValidLeadDaysList(days) {
-      return days is list &&
-        days.size() >= 1 &&
-        days.size() <= 5 &&
-        days.hasOnly([30, 15, 7, 3, 1]);
+    function troppiSaveEnabled(userId) {
+      let userDoc = get(/databases/$(database)/documents/users/$(userId)).data;
+      return userDoc.ownerId == userId &&
+        userDoc.keys().hasAll(['privacySettings']) &&
+        userDoc.privacySettings is map &&
+        userDoc.privacySettings.saveTroppiConversations == true;
+    }
+
+    // =========================================================================
+    // VALIDATION BLUEPRINTS (ANTI-UPDATE-GAP & STRICT SCHEMA)
+    // =========================================================================
+
+    function isValidPreferences(prefs) {
+      return prefs is map &&
+        prefs.keys().hasAll(['tempUnit', 'windUnit', 'defaultRadiusKm', 'gpsEnabled', 'pushEnabled', 'theme']) &&
+        prefs.keys().hasOnly([
+          'tempUnit',
+          'windUnit',
+          'defaultRadiusKm',
+          'gpsEnabled',
+          'pushEnabled',
+          'theme',
+          'lastSelectedVehicleId',
+          'troppiAutoPlayVoice',
+          'troppiHandsFreeEnabled',
+          'troppiHandsFreeWakeWord',
+          'troppiDrivingNoiseProfile'
+        ]) &&
+        prefs.tempUnit in ['C', 'F'] &&
+        prefs.windUnit in ['km/h', 'm/s'] &&
+        prefs.defaultRadiusKm is number &&
+        prefs.defaultRadiusKm >= 1 &&
+        prefs.defaultRadiusKm <= 50 &&
+        prefs.gpsEnabled is bool &&
+        prefs.pushEnabled is bool &&
+        prefs.theme in ['light', 'dark'] &&
+        (!('lastSelectedVehicleId' in prefs) || isOptionalId(prefs.lastSelectedVehicleId)) &&
+        (!('troppiAutoPlayVoice' in prefs) || prefs.troppiAutoPlayVoice is bool) &&
+        (!('troppiHandsFreeEnabled' in prefs) || prefs.troppiHandsFreeEnabled is bool) &&
+        (!('troppiHandsFreeWakeWord' in prefs) || prefs.troppiHandsFreeWakeWord is bool) &&
+        (!('troppiDrivingNoiseProfile' in prefs) || prefs.troppiDrivingNoiseProfile in ['auto', 'carro', 'moto']);
+    }
+
+    function isValidDriverDocs(docs) {
+      return docs is map &&
+        docs.keys().hasOnly([
+          'driverLicenseExpiryDate',
+          'driverLicenseCategory',
+          'allRiskExpiryDate',
+          'allRiskInsurer',
+          'allRiskPolicyNumber',
+          'allRiskPhone'
+        ]) &&
+        (!('driverLicenseExpiryDate' in docs) || (docs.driverLicenseExpiryDate is string && docs.driverLicenseExpiryDate.size() <= 10)) &&
+        (!('driverLicenseCategory' in docs) || (docs.driverLicenseCategory is string && docs.driverLicenseCategory.size() <= 16)) &&
+        (!('allRiskExpiryDate' in docs) || (docs.allRiskExpiryDate is string && docs.allRiskExpiryDate.size() <= 10)) &&
+        (!('allRiskInsurer' in docs) || (docs.allRiskInsurer is string && docs.allRiskInsurer.size() <= 80)) &&
+        (!('allRiskPolicyNumber' in docs) || (docs.allRiskPolicyNumber is string && docs.allRiskPolicyNumber.size() <= 64)) &&
+        (!('allRiskPhone' in docs) || (docs.allRiskPhone is string && docs.allRiskPhone.size() <= 32));
+    }
+
+    function isValidPrivacySettings(priv) {
+      return priv is map &&
+        priv.keys().hasAll([
+          'saveTroppiConversations',
+          'providerRetentionConsentVersion',
+          'apiCacheRetentionDays',
+          'troppiRetentionDays'
+        ]) &&
+        priv.keys().hasOnly([
+          'saveTroppiConversations',
+          'providerRetentionConsentVersion',
+          'apiCacheRetentionDays',
+          'troppiRetentionDays'
+        ]) &&
+        priv.saveTroppiConversations is bool &&
+        priv.providerRetentionConsentVersion is string &&
+        priv.providerRetentionConsentVersion.size() >= 2 &&
+        priv.providerRetentionConsentVersion.size() <= 32 &&
+        priv.apiCacheRetentionDays is number &&
+        priv.apiCacheRetentionDays >= 1 &&
+        priv.apiCacheRetentionDays <= 90 &&
+        priv.troppiRetentionDays is number &&
+        priv.troppiRetentionDays >= 1 &&
+        priv.troppiRetentionDays <= 90;
     }
 
     function isValidUserProfile(data, userId) {
       return data.keys().hasAll([
-          'ownerId', 'displayName', 'city', 'habeasDataAccepted',
-          'reminderLeadDays', 'pushEnabled', 'createdAt', 'updatedAt'
+          'uid',
+          'ownerId',
+          'displayName',
+          'email',
+          'photoURL',
+          'city',
+          'habeasDataAccepted',
+          'reminderLeadDays',
+          'pushEnabled',
+          'preferences',
+          'createdAt',
+          'lastLoginAt',
+          'updatedAt'
         ]) &&
         data.keys().hasOnly([
-          'ownerId', 'displayName', 'city', 'habeasDataAccepted',
-          'reminderLeadDays', 'pushEnabled', 'createdAt', 'updatedAt'
+          'uid',
+          'ownerId',
+          'displayName',
+          'email',
+          'photoURL',
+          'city',
+          'activeVehicleId',
+          'habeasDataAccepted',
+          'reminderLeadDays',
+          'reminderCategories',
+          'pushEnabled',
+          'preferences',
+          'driverDocs',
+          'privacySettings',
+          'createdAt',
+          'lastLoginAt',
+          'updatedAt'
         ]) &&
-        isValidId(data.ownerId) &&
-        data.ownerId == userId &&
+        data.uid is string && data.uid == request.auth.uid && data.uid == userId &&
+        data.ownerId is string && data.ownerId == request.auth.uid && data.ownerId == userId &&
         data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
+        isValidEmail(data.email) &&
+        isValidPhotoUrl(data.photoURL) &&
         data.city is string && data.city.size() >= 2 && data.city.size() <= 40 &&
+        (!('activeVehicleId' in data) || isOptionalId(data.activeVehicleId)) &&
         data.habeasDataAccepted is bool &&
-        isValidLeadDaysList(data.reminderLeadDays) &&
+        data.reminderLeadDays is list && data.reminderLeadDays.size() <= 5 &&
+        data.reminderLeadDays.hasOnly([30, 15, 7, 3, 1]) &&
+        (!('reminderCategories' in data) || (
+          data.reminderCategories is list &&
+          data.reminderCategories.size() <= 8 &&
+          data.reminderCategories.hasOnly([
+            'soat',
+            'tecnomecanica',
+            'licencia',
+            'todo_riesgo',
+            'impuestos',
+            'mantenimiento',
+            'pico_y_placa',
+            'multas'
+          ])
+        )) &&
         data.pushEnabled is bool &&
+        isValidPreferences(data.preferences) &&
+        (!('driverDocs' in data) || isValidDriverDocs(data.driverDocs)) &&
+        (!('privacySettings' in data) || isValidPrivacySettings(data.privacySettings)) &&
         data.createdAt is timestamp &&
+        data.lastLoginAt is timestamp &&
         data.updatedAt is timestamp;
+    }
+
+    function isValidVehicleTaxes(taxes) {
+      return taxes is map &&
+        taxes.keys().hasOnly([
+          'consultationStatus',
+          'year',
+          'status',
+          'dueDate',
+          'discountDueDate',
+          'amountCop',
+          'lastCheckedAt',
+          'sourceLabel'
+        ]) &&
+        (!('consultationStatus' in taxes) || taxes.consultationStatus in ['pending', 'verified']) &&
+        (!('year' in taxes) || (taxes.year is number && taxes.year >= 1990 && taxes.year <= 2100)) &&
+        (!('status' in taxes) || (taxes.status is string && taxes.status.size() <= 32)) &&
+        (!('dueDate' in taxes) || (taxes.dueDate is string && taxes.dueDate.size() <= 10)) &&
+        (!('discountDueDate' in taxes) || (taxes.discountDueDate is string && taxes.discountDueDate.size() <= 10)) &&
+        (!('amountCop' in taxes) || (taxes.amountCop is number && taxes.amountCop >= -1 && taxes.amountCop <= 500000000)) &&
+        (!('lastCheckedAt' in taxes) || (taxes.lastCheckedAt is string && taxes.lastCheckedAt.size() <= 20)) &&
+        (!('sourceLabel' in taxes) || (taxes.sourceLabel is string && taxes.sourceLabel.size() <= 80));
+    }
+
+    function isValidVehicleOdometer(odo) {
+      return odo is map &&
+        odo.keys().hasOnly(['currentKm', 'updatedAt']) &&
+        (!('currentKm' in odo) || (odo.currentKm is number && odo.currentKm >= 0 && odo.currentKm <= 5000000)) &&
+        (!('updatedAt' in odo) || (odo.updatedAt is string && odo.updatedAt.size() <= 20));
+    }
+
+    function isValidOilReminder(oil) {
+      return oil is map &&
+        oil.keys().hasOnly(['intervalKm', 'lastChangeKm', 'lastChangeDate']) &&
+        (!('intervalKm' in oil) || (oil.intervalKm is number && oil.intervalKm >= 500 && oil.intervalKm <= 100000)) &&
+        (!('lastChangeKm' in oil) || (oil.lastChangeKm is number && oil.lastChangeKm >= 0 && oil.lastChangeKm <= 5000000)) &&
+        (!('lastChangeDate' in oil) || (oil.lastChangeDate is string && oil.lastChangeDate.size() <= 20));
+    }
+
+    function isValidFinesSummary(fs) {
+      return fs is map &&
+        fs.keys().hasOnly(['consultationStatus', 'lastCheckedAt', 'sourceLabel']) &&
+        (!('consultationStatus' in fs) || fs.consultationStatus in ['pending', 'verified']) &&
+        (!('lastCheckedAt' in fs) || (fs.lastCheckedAt is string && fs.lastCheckedAt.size() <= 20)) &&
+        (!('sourceLabel' in fs) || (fs.sourceLabel is string && fs.sourceLabel.size() <= 80));
+    }
+
+    function isValidSideImageStoragePath(path, userId) {
+      return path is string &&
+        path.size() >= 1 &&
+        path.size() <= 320 &&
+        !path.matches('.*\\.\\..*') &&
+        path.matches('^users/' + userId + '/[a-zA-Z0-9_./\\-]+$');
+    }
+
+    function isValidCarImagesRef(ref, userId) {
+      return ref is map &&
+        ref.keys().hasAll(['provider', 'make', 'model', 'renderKey', 'verifiedFound', 'verifiedAt']) &&
+        ref.keys().hasOnly([
+          'provider',
+          'make',
+          'model',
+          'year',
+          'type',
+          'view',
+          'color',
+          'width',
+          'format',
+          'renderKey',
+          'verifiedFound',
+          'verifiedAt',
+          'storagePath'
+        ]) &&
+        ref.provider == 'carimages_api' &&
+        ref.make is string && ref.make.size() >= 1 && ref.make.size() <= 48 &&
+        ref.model is string && ref.model.size() >= 1 && ref.model.size() <= 48 &&
+        (!('year' in ref) || (ref.year is string && ref.year.size() <= 8)) &&
+        (!('type' in ref) || ref.type in ['any', 'car', 'moto']) &&
+        (!('view' in ref) || ref.view in ['side', 'side-r', 'front34', 'front34-r', 'front', 'rear34', 'rear34-r', 'rear']) &&
+        (!('color' in ref) || ref.color in ['silver', 'black', 'grey', 'blue', 'red', 'white']) &&
+        (!('width' in ref) || (ref.width is number && ref.width >= 200 && ref.width <= 1200)) &&
+        (!('format' in ref) || ref.format in ['webp', 'png', 'jpg']) &&
+        ref.renderKey is string && ref.renderKey.size() >= 1 && ref.renderKey.size() <= 140 &&
+        ref.verifiedFound is bool &&
+        ref.verifiedAt is string && ref.verifiedAt.size() <= 40 &&
+        (!('storagePath' in ref) || isValidSideImageStoragePath(ref.storagePath, userId));
+    }
+
+    function isValidModel3DRef(ref) {
+      return ref is map &&
+        ref.keys().hasAll(['provider', 'make', 'model', 'available', 'checkedAt']) &&
+        ref.keys().hasOnly(['provider', 'make', 'model', 'year', 'available', 'checkedAt', 'defaultView']) &&
+        ref.provider == 'carimages_api_3d' &&
+        ref.make is string && ref.make.size() >= 1 && ref.make.size() <= 48 &&
+        ref.model is string && ref.model.size() >= 1 && ref.model.size() <= 48 &&
+        (!('year' in ref) || (ref.year is string && ref.year.size() <= 8)) &&
+        ref.available is bool &&
+        ref.checkedAt is string && ref.checkedAt.size() <= 40 &&
+        (!('defaultView' in ref) || (ref.defaultView is string && ref.defaultView.size() <= 24));
+    }
+
+    function isValidAuthorizedTechnicalInfo(info) {
+      return info is map &&
+        info.keys().hasOnly([
+          'organismoTransito',
+          'fechaMatricula',
+          'numeroLicenciaTransito',
+          'estadoVehiculo',
+          'maskedVin',
+          'maskedNumeroMotor',
+          'maskedNumeroChasis',
+          'maskedNumeroSerie',
+          'capacidadCargaKg',
+          'pesoBrutoKg',
+          'pasajeros',
+          'puertas',
+          'ejes',
+          'valorComercialFasecolda',
+          'codigoFasecolda',
+          'sourceProvider',
+          'verifiedAt'
+        ]) &&
+        (!('organismoTransito' in info) || (info.organismoTransito is string && info.organismoTransito.size() <= 100)) &&
+        (!('fechaMatricula' in info) || (info.fechaMatricula is string && info.fechaMatricula.size() <= 32)) &&
+        (!('numeroLicenciaTransito' in info) || (info.numeroLicenciaTransito is string && info.numeroLicenciaTransito.size() <= 64)) &&
+        (!('estadoVehiculo' in info) || (info.estadoVehiculo is string && info.estadoVehiculo.size() <= 48)) &&
+        (!('maskedVin' in info) || (info.maskedVin is string && info.maskedVin.size() <= 40)) &&
+        (!('maskedNumeroMotor' in info) || (info.maskedNumeroMotor is string && info.maskedNumeroMotor.size() <= 40)) &&
+        (!('maskedNumeroChasis' in info) || (info.maskedNumeroChasis is string && info.maskedNumeroChasis.size() <= 40)) &&
+        (!('maskedNumeroSerie' in info) || (info.maskedNumeroSerie is string && info.maskedNumeroSerie.size() <= 40)) &&
+        (!('capacidadCargaKg' in info) || (info.capacidadCargaKg is number && info.capacidadCargaKg >= 0 && info.capacidadCargaKg <= 1000000)) &&
+        (!('pesoBrutoKg' in info) || (info.pesoBrutoKg is number && info.pesoBrutoKg >= 0 && info.pesoBrutoKg <= 1000000)) &&
+        (!('pasajeros' in info) || (info.pasajeros is number && info.pasajeros >= 0 && info.pasajeros <= 200)) &&
+        (!('puertas' in info) || (info.puertas is number && info.puertas >= 0 && info.puertas <= 20)) &&
+        (!('ejes' in info) || (info.ejes is number && info.ejes >= 0 && info.ejes <= 20)) &&
+        (!('valorComercialFasecolda' in info) || (info.valorComercialFasecolda is number && info.valorComercialFasecolda >= 0 && info.valorComercialFasecolda <= 100000000000)) &&
+        (!('codigoFasecolda' in info) || (info.codigoFasecolda is string && info.codigoFasecolda.size() <= 32)) &&
+        (!('sourceProvider' in info) || (info.sourceProvider is string && info.sourceProvider.size() <= 60)) &&
+        (!('verifiedAt' in info) || (info.verifiedAt is string && info.verifiedAt.size() <= 40));
     }
 
     function isValidUserVehicle(data, userId) {
       return data.keys().hasAll([
-          'ownerId', 'plate', 'vehicleClass', 'cityCode',
-          'isPrimary', 'createdAt', 'updatedAt'
+          'ownerId',
+          'plate',
+          'vehicleClass',
+          'cityCode',
+          'isPrimary',
+          'createdAt',
+          'updatedAt'
         ]) &&
         data.keys().hasOnly([
-          'ownerId', 'plate', 'vehicleClass', 'cityCode',
-          'maskedOwnerDoc', 'isPrimary', 'brand', 'model',
-          'soatExpiryDate', 'rtmExpiryDate', 'lastLookupAt',
-          'createdAt', 'updatedAt'
+          'ownerId',
+          'plate',
+          'vehicleClass',
+          'vehicleClassLabel',
+          'vehicleType',
+          'bodywork',
+          'fuelType',
+          'cityCode',
+          'maskedOwnerDoc',
+          'isPrimary',
+          'catalogId',
+          'brand',
+          'model',
+          'line',
+          'version',
+          'trimLevel',
+          'generation',
+          'engineSpec',
+          'transmission',
+          'batteryCapacityKwh',
+          'catalogProvider',
+          'catalogValidationStatus',
+          'year',
+          'displacementCc',
+          'color',
+          'serviceType',
+          'powertrain',
+          'imageUrl',
+          'imageSource',
+          'imageCreatedAt',
+          'imageVerificationStatus',
+          'imageIsRepresentative',
+          'imageTransparentVerified',
+          'imageRequiresUserConfirmation',
+          'sideImageStoragePath',
+          'carImagesRef',
+          'model3DRef',
+          'specsStatus',
+          'specsCheckedAt',
+          'soatExpiryDate',
+          'soatInsurer',
+          'soatCheckedAt',
+          'rtmExpiryDate',
+          'rtmCdaName',
+          'rtmCheckedAt',
+          'taxes',
+          'odometer',
+          'oilReminder',
+          'finesSummary',
+          'maintenanceReminders',
+          'authorizedTechnicalInfo',
+          'lookupHistory',
+          'lastLookupAt',
+          'createdAt',
+          'updatedAt'
         ]) &&
-        isValidId(data.ownerId) &&
-        data.ownerId == userId &&
-        data.plate is string && data.plate.size() >= 5 && data.plate.size() <= 6 &&
-        data.plate.matches('^[A-Z]{3}[0-9]{2}[A-Z0-9]?$') &&
+        data.ownerId is string && data.ownerId == request.auth.uid && data.ownerId == userId &&
+        isValidPlate(data.plate) &&
         data.vehicleClass in ['carro', 'camioneta', 'moto', 'electrico', 'hibrido', 'comercial'] &&
+        (!('vehicleClassLabel' in data) || (data.vehicleClassLabel is string && data.vehicleClassLabel.size() <= 60)) &&
+        (!('vehicleType' in data) || data.vehicleType in ['carro', 'moto']) &&
+        (!('bodywork' in data) || (data.bodywork is string && data.bodywork.size() <= 60)) &&
+        (!('fuelType' in data) || (data.fuelType is string && data.fuelType.size() <= 40)) &&
         data.cityCode is string && data.cityCode.size() >= 2 && data.cityCode.size() <= 32 &&
-        (!('maskedOwnerDoc' in data) || (data.maskedOwnerDoc is string && data.maskedOwnerDoc.size() <= 32)) &&
         data.isPrimary is bool &&
+        (!('maskedOwnerDoc' in data) || (data.maskedOwnerDoc is string && data.maskedOwnerDoc.size() <= 32)) &&
+        (!('catalogId' in data) || (data.catalogId is string && data.catalogId.size() <= 80 && data.catalogId.matches('^[a-zA-Z0-9_\\-]*$'))) &&
         (!('brand' in data) || (data.brand is string && data.brand.size() <= 60)) &&
         (!('model' in data) || (data.model is string && data.model.size() <= 60)) &&
+        (!('line' in data) || (data.line is string && data.line.size() <= 60)) &&
+        (!('version' in data) || (data.version is string && data.version.size() <= 60)) &&
+        (!('trimLevel' in data) || (data.trimLevel is string && data.trimLevel.size() <= 60)) &&
+        (!('generation' in data) || (data.generation is string && data.generation.size() <= 60)) &&
+        (!('engineSpec' in data) || (data.engineSpec is string && data.engineSpec.size() <= 60)) &&
+        (!('transmission' in data) || (data.transmission is string && data.transmission.size() <= 48)) &&
+        (!('batteryCapacityKwh' in data) || (data.batteryCapacityKwh is string && data.batteryCapacityKwh.size() <= 32)) &&
+        (!('catalogProvider' in data) || data.catalogProvider in [
+          'troppa_catalog_co',
+          'carimages_api',
+          'placapi',
+          'verifik',
+          'manufacturer_official',
+          'manual'
+        ]) &&
+        (!('catalogValidationStatus' in data) || data.catalogValidationStatus in [
+          'catalog_verified',
+          'pending_validation',
+          'provider_verified',
+          'user_confirmed'
+        ]) &&
+        (!('year' in data) || (data.year is string && data.year.size() <= 8)) &&
+        (!('displacementCc' in data) || (data.displacementCc is string && data.displacementCc.size() <= 24)) &&
+        (!('color' in data) || (data.color is string && data.color.size() <= 40)) &&
+        (!('serviceType' in data) || data.serviceType in ['particular', 'publico']) &&
+        (!('powertrain' in data) || data.powertrain in ['combustion', 'hibrido', 'electrico']) &&
+        (!('imageUrl' in data) || isValidVehicleImageUrl(data.imageUrl)) &&
+        (!('imageSource' in data) || data.imageSource in [
+          'studio_default',
+          'user_url',
+          'provider_catalog',
+          'carimages_api',
+          'user_photo',
+          'manufacturer_official',
+          'authorized_catalog',
+          'gemini_representative',
+          'generic_silhouette'
+        ]) &&
+        (!('imageCreatedAt' in data) || (data.imageCreatedAt is string && data.imageCreatedAt.size() <= 40)) &&
+        (!('imageVerificationStatus' in data) || data.imageVerificationStatus in [
+          'verified',
+          'representative_unverified',
+          'user_confirmed',
+          'pending'
+        ]) &&
+        (!('imageIsRepresentative' in data) || data.imageIsRepresentative is bool) &&
+        (!('imageTransparentVerified' in data) || data.imageTransparentVerified is bool) &&
+        (!('imageRequiresUserConfirmation' in data) || data.imageRequiresUserConfirmation is bool) &&
+        (!('sideImageStoragePath' in data) || isValidSideImageStoragePath(data.sideImageStoragePath, userId)) &&
+        (!('carImagesRef' in data) || isValidCarImagesRef(data.carImagesRef, userId)) &&
+        (!('model3DRef' in data) || isValidModel3DRef(data.model3DRef)) &&
+        (!('specsStatus' in data) || data.specsStatus in ['pending', 'verified']) &&
+        (!('specsCheckedAt' in data) || (data.specsCheckedAt is string && data.specsCheckedAt.size() <= 40)) &&
         (!('soatExpiryDate' in data) || (data.soatExpiryDate is string && data.soatExpiryDate.size() <= 10)) &&
+        (!('soatInsurer' in data) || (data.soatInsurer is string && data.soatInsurer.size() <= 80)) &&
+        (!('soatCheckedAt' in data) || (data.soatCheckedAt is string && data.soatCheckedAt.size() <= 40)) &&
         (!('rtmExpiryDate' in data) || (data.rtmExpiryDate is string && data.rtmExpiryDate.size() <= 10)) &&
+        (!('rtmCdaName' in data) || (data.rtmCdaName is string && data.rtmCdaName.size() <= 100)) &&
+        (!('rtmCheckedAt' in data) || (data.rtmCheckedAt is string && data.rtmCheckedAt.size() <= 40)) &&
+        (!('taxes' in data) || isValidVehicleTaxes(data.taxes)) &&
+        (!('odometer' in data) || isValidVehicleOdometer(data.odometer)) &&
+        (!('oilReminder' in data) || isValidOilReminder(data.oilReminder)) &&
+        (!('finesSummary' in data) || isValidFinesSummary(data.finesSummary)) &&
+        (!('maintenanceReminders' in data) || (
+          data.maintenanceReminders is list &&
+          data.maintenanceReminders.size() <= 20 &&
+          (data.maintenanceReminders.size() == 0 || data.maintenanceReminders[0] is map)
+        )) &&
+        (!('authorizedTechnicalInfo' in data) || isValidAuthorizedTechnicalInfo(data.authorizedTechnicalInfo)) &&
+        (!('lookupHistory' in data) || (
+          data.lookupHistory is list &&
+          data.lookupHistory.size() <= 15 &&
+          (data.lookupHistory.size() == 0 || data.lookupHistory[0] is map)
+        )) &&
         (!('lastLookupAt' in data) || (data.lastLookupAt is string && data.lastLookupAt.size() <= 40)) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
 
-    function isValidVehicleNotification(data, userId) {
+    function isValidUserFine(data, userId) {
       return data.keys().hasAll([
-          'ownerId', 'vehicleId', 'category', 'dedupeKey',
-          'title', 'body', 'severity', 'read', 'createdAt'
+          'ownerId',
+          'plate',
+          'kind',
+          'comparendoNumber',
+          'originalAmountCop',
+          'pendingAmountCop',
+          'status',
+          'createdAt',
+          'updatedAt'
         ]) &&
         data.keys().hasOnly([
-          'ownerId', 'vehicleId', 'category', 'dedupeKey',
-          'title', 'body', 'severity', 'read', 'createdAt'
+          'ownerId',
+          'vehicleId',
+          'plate',
+          'kind',
+          'comparendoNumber',
+          'infractionCode',
+          'infractionDate',
+          'notificationDate',
+          'cityCode',
+          'location',
+          'description',
+          'authorityName',
+          'originalAmountCop',
+          'pendingAmountCop',
+          'status',
+          'paymentDeadline',
+          'officialSourceLabel',
+          'paymentReference',
+          'notes',
+          'createdAt',
+          'updatedAt'
         ]) &&
-        isValidId(data.ownerId) &&
-        data.ownerId == userId &&
+        data.ownerId is string && data.ownerId == request.auth.uid && data.ownerId == userId &&
+        (!('vehicleId' in data) || isOptionalId(data.vehicleId)) &&
+        isValidPlate(data.plate) &&
+        data.kind in ['comparendo', 'fotomulta', 'multa_ejecutoriada'] &&
+        data.comparendoNumber is string && data.comparendoNumber.size() >= 1 && data.comparendoNumber.size() <= 64 &&
+        (!('infractionCode' in data) || (data.infractionCode is string && data.infractionCode.size() <= 24)) &&
+        (!('infractionDate' in data) || (data.infractionDate is string && data.infractionDate.size() <= 10)) &&
+        (!('notificationDate' in data) || (data.notificationDate is string && data.notificationDate.size() <= 10)) &&
+        (!('cityCode' in data) || (data.cityCode is string && data.cityCode.size() <= 32)) &&
+        (!('location' in data) || (data.location is string && data.location.size() <= 160)) &&
+        (!('description' in data) || (data.description is string && data.description.size() <= 400)) &&
+        (!('authorityName' in data) || (data.authorityName is string && data.authorityName.size() <= 120)) &&
+        data.originalAmountCop is number && data.originalAmountCop >= 0 && data.originalAmountCop <= 500000000 &&
+        data.pendingAmountCop is number && data.pendingAmountCop >= 0 && data.pendingAmountCop <= 500000000 &&
+        data.status in ['pendiente', 'en_impugnacion', 'acuerdo_pago', 'curso_realizado', 'pagado', 'anulado'] &&
+        (!('paymentDeadline' in data) || (data.paymentDeadline is string && data.paymentDeadline.size() <= 10)) &&
+        (!('officialSourceLabel' in data) || (data.officialSourceLabel is string && data.officialSourceLabel.size() <= 80)) &&
+        (!('paymentReference' in data) || (data.paymentReference is string && data.paymentReference.size() <= 80)) &&
+        (!('notes' in data) || (data.notes is string && data.notes.size() <= 400)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidInsurancePolicy(data, userId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'plate',
+          'kind',
+          'insurer',
+          'status',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId',
+          'vehicleId',
+          'plate',
+          'kind',
+          'coverageType',
+          'insurer',
+          'policyNumber',
+          'issueDate',
+          'expiryDate',
+          'alertDaysBefore',
+          'assistancePhone',
+          'deductibleNote',
+          'status',
+          'sourceLabel',
+          'documentId',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.ownerId is string && data.ownerId == request.auth.uid && data.ownerId == userId &&
+        (!('vehicleId' in data) || isOptionalId(data.vehicleId)) &&
+        isValidPlate(data.plate) &&
+        data.kind in ['soat', 'todo_riesgo', 'rc_extracontractual'] &&
+        (!('coverageType' in data) || (data.coverageType is string && data.coverageType.size() <= 40)) &&
+        data.insurer is string && data.insurer.size() >= 1 && data.insurer.size() <= 100 &&
+        (!('policyNumber' in data) || (data.policyNumber is string && data.policyNumber.size() <= 64)) &&
+        (!('issueDate' in data) || (data.issueDate is string && data.issueDate.size() <= 10)) &&
+        (!('expiryDate' in data) || (data.expiryDate is string && data.expiryDate.size() <= 10)) &&
+        (!('alertDaysBefore' in data) || (data.alertDaysBefore is number && data.alertDaysBefore >= 1 && data.alertDaysBefore <= 90)) &&
+        (!('assistancePhone' in data) || (data.assistancePhone is string && data.assistancePhone.size() <= 32)) &&
+        (!('deductibleNote' in data) || (data.deductibleNote is string && data.deductibleNote.size() <= 200)) &&
+        data.status in ['pending_query', 'verified', 'active', 'expired', 'historical'] &&
+        (!('sourceLabel' in data) || (data.sourceLabel is string && data.sourceLabel.size() <= 80)) &&
+        (!('documentId' in data) || isOptionalId(data.documentId)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidMaintenanceEntry(data, userId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'plate',
+          'entryKind',
+          'title',
+          'date',
+          'costCop',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId',
+          'vehicleId',
+          'plate',
+          'entryKind',
+          'title',
+          'category',
+          'date',
+          'km',
+          'costCop',
+          'providerName',
+          'status',
+          'confirmationCode',
+          'notes',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.ownerId is string && data.ownerId == request.auth.uid && data.ownerId == userId &&
+        (!('vehicleId' in data) || isOptionalId(data.vehicleId)) &&
+        isValidPlate(data.plate) &&
+        data.entryKind in ['maintenance', 'rtm_inspection', 'appointment', 'expense', 'refuel'] &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+        (!('category' in data) || (data.category is string && data.category.size() <= 40)) &&
+        data.date is string && data.date.size() <= 20 &&
+        (!('km' in data) || (data.km is number && data.km >= 0 && data.km <= 5000000)) &&
+        data.costCop is number && data.costCop >= 0 && data.costCop <= 500000000 &&
+        (!('providerName' in data) || (data.providerName is string && data.providerName.size() <= 120)) &&
+        (!('status' in data) || (data.status is string && data.status.size() <= 40)) &&
+        (!('confirmationCode' in data) || (data.confirmationCode is string && data.confirmationCode.size() <= 64)) &&
+        (!('notes' in data) || (data.notes is string && data.notes.size() <= 400)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPurchasePayment(data, userId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'plate',
+          'product',
+          'providerName',
+          'status',
+          'channel',
+          'amountCop',
+          'currency',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId',
+          'vehicleId',
+          'plate',
+          'product',
+          'providerId',
+          'providerName',
+          'status',
+          'channel',
+          'amountCop',
+          'currency',
+          'externalReference',
+          'notes',
+          'transactionId',
+          'gateway',
+          'gatewayEnvironment',
+          'onepayPaymentId',
+          'onepayChargeId',
+          'paymentMethod',
+          'paymentLink',
+          'receiptNumber',
+          'reportId',
+          'reportNumber',
+          'refundStatus',
+          'refundReason',
+          'reconciledAt',
+          'paidAt',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.ownerId is string && data.ownerId == request.auth.uid && data.ownerId == userId &&
+        (!('vehicleId' in data) || isOptionalId(data.vehicleId)) &&
+        isValidPlate(data.plate) &&
+        data.product in [
+          'soat',
+          'todo_riesgo',
+          'consulta_troppa',
+          'historial_vehicular_premium',
+          'rtm_cda',
+          'peritaje',
+          'multa',
+          'impuesto',
+          'otro'
+        ] &&
+        (!('providerId' in data) || (data.providerId is string && data.providerId.size() <= 64)) &&
+        data.providerName is string && data.providerName.size() >= 1 && data.providerName.size() <= 120 &&
+        data.status in [
+          'redirected_to_provider',
+          'pending_provider_validation',
+          'policy_verified',
+          'completed',
+          'cancelled',
+          'pendiente',
+          'aprobado',
+          'rechazado',
+          'cancelado',
+          'reembolsado'
+        ] &&
+        data.channel in ['external_official_portal', 'authorized_api', 'in_app_order', 'onepay_checkout'] &&
+        data.amountCop is number && data.amountCop >= 0 && data.amountCop <= 500000000 &&
+        data.currency in ['COP', 'USD'] &&
+        (!('externalReference' in data) || (data.externalReference is string && data.externalReference.size() <= 100)) &&
+        (!('notes' in data) || (data.notes is string && data.notes.size() <= 400)) &&
+        (!('transactionId' in data) || (data.transactionId is string && data.transactionId.size() <= 100)) &&
+        (!('gateway' in data) || data.gateway in ['onepay']) &&
+        (!('gatewayEnvironment' in data) || data.gatewayEnvironment in ['sandbox', 'production']) &&
+        (!('onepayPaymentId' in data) || (data.onepayPaymentId is string && data.onepayPaymentId.size() <= 100)) &&
+        (!('onepayChargeId' in data) || (data.onepayChargeId is string && data.onepayChargeId.size() <= 100)) &&
+        (!('paymentMethod' in data) || (data.paymentMethod is string && data.paymentMethod.size() <= 64)) &&
+        (!('paymentLink' in data) || (data.paymentLink is string && data.paymentLink.size() <= 500 && data.paymentLink.matches('^https://.*'))) &&
+        (!('receiptNumber' in data) || (data.receiptNumber is string && data.receiptNumber.size() <= 64)) &&
+        (!('reportId' in data) || isOptionalId(data.reportId)) &&
+        (!('reportNumber' in data) || (data.reportNumber is string && data.reportNumber.size() <= 40)) &&
+        (!('refundStatus' in data) || data.refundStatus in ['none', 'requested', 'completed', 'unsupported']) &&
+        (!('refundReason' in data) || (data.refundReason is string && data.refundReason.size() <= 200)) &&
+        (!('reconciledAt' in data) || (data.reconciledAt is string && data.reconciledAt.size() <= 40)) &&
+        (!('paidAt' in data) || (data.paidAt is string && data.paidAt.size() <= 40)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidVehicleHistory(data, userId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'plate',
+          'sourceProvider',
+          'summaryTitle',
+          'retentionPolicyDays',
+          'expiresAt',
+          'consentVersion',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId',
+          'vehicleId',
+          'reportId',
+          'plate',
+          'sourceProvider',
+          'summaryTitle',
+          'ownersCount',
+          'ownershipChangesCount',
+          'financingCount',
+          'pledgesCount',
+          'hasActivePledge',
+          'ownershipTimeline',
+          'accidentsCount',
+          'legalAlertsCount',
+          'marketValueCop',
+          'soatRecordsCount',
+          'rtmRecordsCount',
+          'finesCount',
+          'retentionPolicyDays',
+          'expiresAt',
+          'consentVersion',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.ownerId is string && data.ownerId == request.auth.uid && data.ownerId == userId &&
+        (!('vehicleId' in data) || isOptionalId(data.vehicleId)) &&
+        (!('reportId' in data) || isOptionalId(data.reportId)) &&
+        isValidPlate(data.plate) &&
+        data.sourceProvider in ['placapi', 'verifik', 'placapi_verifik', 'runt', 'simit', 'fasecolda', 'soat', 'rtm', 'manual'] &&
+        data.summaryTitle is string && data.summaryTitle.size() >= 2 && data.summaryTitle.size() <= 140 &&
+        (!('ownersCount' in data) || (data.ownersCount is number && data.ownersCount >= 0 && data.ownersCount <= 200)) &&
+        (!('ownershipChangesCount' in data) || (data.ownershipChangesCount is number && data.ownershipChangesCount >= 0 && data.ownershipChangesCount <= 200)) &&
+        (!('financingCount' in data) || (data.financingCount is number && data.financingCount >= 0 && data.financingCount <= 100)) &&
+        (!('pledgesCount' in data) || (data.pledgesCount is number && data.pledgesCount >= 0 && data.pledgesCount <= 100)) &&
+        (!('hasActivePledge' in data) || data.hasActivePledge is bool) &&
+        (!('ownershipTimeline' in data) || (data.ownershipTimeline is list && data.ownershipTimeline.size() <= 30)) &&
+        (!('accidentsCount' in data) || (data.accidentsCount is number && data.accidentsCount >= 0 && data.accidentsCount <= 500)) &&
+        (!('legalAlertsCount' in data) || (data.legalAlertsCount is number && data.legalAlertsCount >= 0 && data.legalAlertsCount <= 500)) &&
+        (!('marketValueCop' in data) || (data.marketValueCop is number && data.marketValueCop >= 0 && data.marketValueCop <= 10000000000)) &&
+        (!('soatRecordsCount' in data) || (data.soatRecordsCount is number && data.soatRecordsCount >= 0 && data.soatRecordsCount <= 200)) &&
+        (!('rtmRecordsCount' in data) || (data.rtmRecordsCount is number && data.rtmRecordsCount >= 0 && data.rtmRecordsCount <= 200)) &&
+        (!('finesCount' in data) || (data.finesCount is number && data.finesCount >= 0 && data.finesCount <= 1000)) &&
+        data.retentionPolicyDays is number && data.retentionPolicyDays >= 1 && data.retentionPolicyDays <= 90 &&
+        data.expiresAt is string && data.expiresAt.size() >= 10 && data.expiresAt.size() <= 40 &&
+        data.consentVersion is string && data.consentVersion.size() >= 2 && data.consentVersion.size() <= 32 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidVehicleIntelligence(data, userId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'reportId',
+          'plate',
+          'schemaVersion',
+          'completeness',
+          'isPartial',
+          'overallStatus',
+          'consultedAt',
+          'updatedAtSource',
+          'effectiveRetentionDays',
+          'expiresAt',
+          'thirdPartyPiiProtected',
+          'statusBreakdown',
+          'providers',
+          'inconsistencies',
+          'providerRetentions',
+          'riskSummary',
+          'consentVersion',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId',
+          'vehicleId',
+          'reportId',
+          'plate',
+          'schemaVersion',
+          'completeness',
+          'isPartial',
+          'overallStatus',
+          'consultedAt',
+          'updatedAtSource',
+          'effectiveRetentionDays',
+          'expiresAt',
+          'thirdPartyPiiProtected',
+          'statusBreakdown',
+          'providers',
+          'inconsistencies',
+          'providerRetentions',
+          'riskSummary',
+          'consentVersion',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.ownerId is string && data.ownerId == request.auth.uid && data.ownerId == userId &&
+        (!('vehicleId' in data) || isOptionalId(data.vehicleId)) &&
+        isValidId(data.reportId) &&
+        isValidPlate(data.plate) &&
+        data.schemaVersion == '1.0' &&
+        data.completeness in ['complete', 'partial', 'unavailable'] &&
+        data.isPartial is bool &&
+        data.overallStatus in ['verified', 'stale', 'unavailable', 'query_error'] &&
+        data.consultedAt is string && data.consultedAt.size() >= 10 && data.consultedAt.size() <= 40 &&
+        data.updatedAtSource is string && data.updatedAtSource.size() >= 10 && data.updatedAtSource.size() <= 40 &&
+        data.effectiveRetentionDays is number && data.effectiveRetentionDays >= 1 && data.effectiveRetentionDays <= 90 &&
+        data.expiresAt is string && data.expiresAt.size() >= 10 && data.expiresAt.size() <= 40 &&
+        data.thirdPartyPiiProtected == true &&
+        data.statusBreakdown is map &&
+        data.providers is list && data.providers.size() <= 15 &&
+        data.inconsistencies is list && data.inconsistencies.size() <= 30 &&
+        data.providerRetentions is list && data.providerRetentions.size() <= 15 &&
+        data.riskSummary is map &&
+        data.consentVersion is string && data.consentVersion.size() >= 2 && data.consentVersion.size() <= 32 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidTimelineOwnershipSummary(own) {
+      return own is map &&
+        own.keys().hasAll([
+          'ownersCountConfirmed',
+          'ownersCount',
+          'ownershipChangesCount',
+          'sourceLabel',
+          'verificationStatus',
+          'consultedAt',
+          'tenures',
+          'privacyNotice'
+        ]) &&
+        own.keys().hasOnly([
+          'ownersCountConfirmed',
+          'ownersCount',
+          'ownershipChangesCount',
+          'sourceLabel',
+          'verificationStatus',
+          'consultedAt',
+          'tenures',
+          'privacyNotice'
+        ]) &&
+        own.ownersCountConfirmed is bool &&
+        (own.ownersCount == null || (own.ownersCount is number && own.ownersCount >= 0 && own.ownersCount <= 200)) &&
+        (own.ownershipChangesCount == null || (own.ownershipChangesCount is number && own.ownershipChangesCount >= 0 && own.ownershipChangesCount <= 200)) &&
+        own.sourceLabel is string && own.sourceLabel.size() >= 1 && own.sourceLabel.size() <= 120 &&
+        own.verificationStatus in ['verified', 'stale', 'unavailable', 'query_error'] &&
+        (own.consultedAt == null || (own.consultedAt is string && own.consultedAt.size() <= 40)) &&
+        own.tenures is list && own.tenures.size() <= 25 &&
+        (own.tenures.size() == 0 || own.tenures[0] is map) &&
+        own.privacyNotice is string && own.privacyNotice.size() >= 1 && own.privacyNotice.size() <= 260;
+    }
+
+    function isValidVehicleLifecycleTimeline(tl) {
+      return tl is map &&
+        tl.keys().hasAll([
+          'events',
+          'totalEventsCount',
+          'datedEventsCount',
+          'undatedEventsCount',
+          'ownershipSummary',
+          'availableCategories',
+          'thirdPartyPiiProtected',
+          'generatedAt',
+          'notice'
+        ]) &&
+        tl.keys().hasOnly([
+          'events',
+          'totalEventsCount',
+          'datedEventsCount',
+          'undatedEventsCount',
+          'ownershipSummary',
+          'availableCategories',
+          'thirdPartyPiiProtected',
+          'generatedAt',
+          'notice'
+        ]) &&
+        tl.events is list && tl.events.size() <= 80 &&
+        (tl.events.size() == 0 || tl.events[0] is map) &&
+        tl.totalEventsCount is number && tl.totalEventsCount >= 0 && tl.totalEventsCount <= 80 &&
+        tl.datedEventsCount is number && tl.datedEventsCount >= 0 && tl.datedEventsCount <= 80 &&
+        tl.undatedEventsCount is number && tl.undatedEventsCount >= 0 && tl.undatedEventsCount <= 80 &&
+        isValidTimelineOwnershipSummary(tl.ownershipSummary) &&
+        tl.availableCategories is list && tl.availableCategories.size() <= 10 &&
+        tl.availableCategories.hasOnly([
+          'matricula_inicial',
+          'cambio_propietario',
+          'traspaso',
+          'accidente',
+          'siniestro',
+          'constitucion_prenda',
+          'levantamiento_prenda',
+          'revision_tecnomecanica',
+          'expedicion_seguro',
+          'otro_tramite'
+        ]) &&
+        tl.thirdPartyPiiProtected == true &&
+        tl.generatedAt is string && tl.generatedAt.size() >= 10 && tl.generatedAt.size() <= 40 &&
+        (tl.notice == null || (tl.notice is string && tl.notice.size() <= 260));
+    }
+
+    function isValidPremiumVehicleHistory(data, userId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'reportId',
+          'plate',
+          'vehicleType',
+          'brand',
+          'line',
+          'model',
+          'year',
+          'color',
+          'consultedAt',
+          'updatedAtSource',
+          'completeness',
+          'isPartial',
+          'overallStatus',
+          'statusBreakdown',
+          'effectiveRetentionDays',
+          'expiresAt',
+          'thirdPartyPiiProtected',
+          'providerRetentions',
+          'providers',
+          'inconsistencies',
+          'sections',
+          'consentVersion',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId',
+          'vehicleId',
+          'reportId',
+          'plate',
+          'vehicleType',
+          'brand',
+          'line',
+          'model',
+          'year',
+          'color',
+          'sideImageStoragePath',
+          'consultedAt',
+          'updatedAtSource',
+          'completeness',
+          'isPartial',
+          'overallStatus',
+          'statusBreakdown',
+          'effectiveRetentionDays',
+          'expiresAt',
+          'thirdPartyPiiProtected',
+          'providerRetentions',
+          'providers',
+          'inconsistencies',
+          'sections',
+          'timeline',
+          'pdfReport',
+          'consentVersion',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.ownerId is string && data.ownerId == request.auth.uid && data.ownerId == userId &&
+        (!('vehicleId' in data) || isOptionalId(data.vehicleId)) &&
+        isValidId(data.reportId) &&
+        isValidPlate(data.plate) &&
+        data.vehicleType in ['carro', 'moto'] &&
+        data.brand is string && data.brand.size() >= 1 && data.brand.size() <= 60 &&
+        data.line is string && data.line.size() >= 1 && data.line.size() <= 60 &&
+        data.model is string && data.model.size() >= 1 && data.model.size() <= 60 &&
+        data.year is string && data.year.size() >= 1 && data.year.size() <= 16 &&
+        data.color is string && data.color.size() >= 1 && data.color.size() <= 40 &&
+        (!('sideImageStoragePath' in data) || (
+          data.sideImageStoragePath is string &&
+          data.sideImageStoragePath.size() >= 8 &&
+          data.sideImageStoragePath.size() <= 320 &&
+          data.sideImageStoragePath.matches('^users/' + userId + '/[a-zA-Z0-9_./-]+$')
+        )) &&
+        data.consultedAt is string && data.consultedAt.size() >= 10 && data.consultedAt.size() <= 40 &&
+        data.updatedAtSource is string && data.updatedAtSource.size() >= 10 && data.updatedAtSource.size() <= 40 &&
+        data.completeness in ['complete', 'partial', 'unavailable'] &&
+        data.isPartial is bool &&
+        data.overallStatus in ['verified', 'stale', 'unavailable', 'query_error'] &&
+        data.statusBreakdown is map &&
+        data.effectiveRetentionDays is number && data.effectiveRetentionDays >= 1 && data.effectiveRetentionDays <= 90 &&
+        data.expiresAt is string && data.expiresAt.size() >= 10 && data.expiresAt.size() <= 40 &&
+        data.thirdPartyPiiProtected == true &&
+        data.providerRetentions is list && data.providerRetentions.size() <= 10 &&
+        data.providers is list && data.providers.size() <= 10 &&
+        data.inconsistencies is list && data.inconsistencies.size() <= 20 &&
+        data.sections is list && data.sections.size() >= 1 && data.sections.size() <= 16 &&
+        (!('timeline' in data) || isValidVehicleLifecycleTimeline(data.timeline)) &&
+        (!('pdfReport' in data) || isValidPremiumPdfReportRef(data.pdfReport, userId)) &&
+        data.consentVersion is string && data.consentVersion.size() >= 2 && data.consentVersion.size() <= 32 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPremiumPdfReportRef(ref, userId) {
+      return ref is map &&
+        ref.keys().hasAll([
+          'reportNumber',
+          'fileName',
+          'storagePath',
+          'storageBackend',
+          'sizeBytes',
+          'sha256Hex',
+          'verificationCode',
+          'expiresAt'
+        ]) &&
+        ref.keys().hasOnly([
+          'reportNumber',
+          'fileName',
+          'storagePath',
+          'storageBackend',
+          'sizeBytes',
+          'sha256Hex',
+          'verificationCode',
+          'expiresAt',
+          'status',
+          'fileExists',
+          'savedToMyDocuments'
+        ]) &&
+        ref.reportNumber is string && ref.reportNumber.size() >= 4 && ref.reportNumber.size() <= 40 &&
+        ref.fileName is string && ref.fileName.size() >= 5 && ref.fileName.size() <= 160 &&
+        ref.storagePath is string &&
+        ref.storagePath.size() >= 8 &&
+        ref.storagePath.size() <= 360 &&
+        ref.storagePath.matches('^users/' + userId + '/[a-zA-Z0-9_./-]+$') &&
+        !ref.storagePath.matches('.*\\.\\..*') &&
+        ref.storageBackend in ['firebase_storage', 'server_private_vault'] &&
+        ref.sizeBytes is number && ref.sizeBytes >= 1 && ref.sizeBytes <= 10485760 &&
+        ref.sha256Hex is string && ref.sha256Hex.size() >= 8 && ref.sha256Hex.size() <= 128 &&
+        ref.verificationCode is string && ref.verificationCode.size() >= 8 && ref.verificationCode.size() <= 64 &&
+        ref.expiresAt is string && ref.expiresAt.size() >= 10 && ref.expiresAt.size() <= 40 &&
+        (!('status' in ref) || ref.status in ['pending', 'processing', 'completed', 'partial', 'failed']) &&
+        (!('fileExists' in ref) || ref.fileExists is bool) &&
+        (!('savedToMyDocuments' in ref) || ref.savedToMyDocuments is bool);
+    }
+
+    function isValidPdfReport(data, userId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'plate',
+          'kind',
+          'label',
+          'fileName',
+          'mimeType',
+          'sizeBytes',
+          'sha256Hex',
+          'storageScope',
+          'expiresAt',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId',
+          'vehicleId',
+          'plate',
+          'kind',
+          'label',
+          'fileName',
+          'mimeType',
+          'sizeBytes',
+          'sha256Hex',
+          'storagePath',
+          'storageBackend',
+          'storageScope',
+          'sourceProvider',
+          'reportNumber',
+          'verificationCode',
+          'reportStatus',
+          'fileExists',
+          'savedToMyDocuments',
+          'vehicleLabel',
+          'consultedAt',
+          'sideImageStoragePath',
+          'expiresAt',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.ownerId is string && data.ownerId == request.auth.uid && data.ownerId == userId &&
+        (!('vehicleId' in data) || isOptionalId(data.vehicleId)) &&
+        isValidPlate(data.plate) &&
+        data.kind in ['soat_pdf', 'todo_riesgo_pdf', 'rtm_pdf', 'tarjeta_propiedad', 'consulta_troppa_pdf', 'comprobante_pago', 'factura', 'otro'] &&
+        data.label is string && data.label.size() >= 1 && data.label.size() <= 120 &&
+        data.fileName is string && data.fileName.size() >= 1 && data.fileName.size() <= 160 &&
+        data.mimeType in ['application/pdf', 'image/jpeg', 'image/png', 'image/webp'] &&
+        data.sizeBytes is number && data.sizeBytes >= 1 && data.sizeBytes <= 10485760 &&
+        data.sha256Hex is string && data.sha256Hex.size() >= 8 && data.sha256Hex.size() <= 128 &&
+        (!('storagePath' in data) || (
+          data.storagePath is string &&
+          data.storagePath.size() >= 8 &&
+          data.storagePath.size() <= 360 &&
+          data.storagePath.matches('^users/' + userId + '/[a-zA-Z0-9_./-]+$') &&
+          !data.storagePath.matches('.*\\.\\..*')
+        )) &&
+        (!('storageBackend' in data) || data.storageBackend in ['firebase_storage', 'server_private_vault']) &&
+        data.storageScope in ['firebase_storage', 'cloud_metadata_and_local_vault', 'external_provider_link'] &&
+        (!('sourceProvider' in data) || (data.sourceProvider is string && data.sourceProvider.size() <= 64)) &&
+        (!('reportNumber' in data) || (data.reportNumber is string && data.reportNumber.size() >= 4 && data.reportNumber.size() <= 40)) &&
+        (!('verificationCode' in data) || (data.verificationCode is string && data.verificationCode.size() >= 8 && data.verificationCode.size() <= 64)) &&
+        (!('reportStatus' in data) || data.reportStatus in ['pending', 'processing', 'completed', 'partial', 'failed']) &&
+        (!('fileExists' in data) || data.fileExists is bool) &&
+        (!('savedToMyDocuments' in data) || data.savedToMyDocuments is bool) &&
+        (!('vehicleLabel' in data) || (data.vehicleLabel is string && data.vehicleLabel.size() <= 120)) &&
+        (!('consultedAt' in data) || (data.consultedAt is string && data.consultedAt.size() >= 10 && data.consultedAt.size() <= 40)) &&
+        (!('sideImageStoragePath' in data) || (
+          data.sideImageStoragePath is string &&
+          data.sideImageStoragePath.size() >= 8 &&
+          data.sideImageStoragePath.size() <= 320 &&
+          data.sideImageStoragePath.matches('^users/' + userId + '/[a-zA-Z0-9_./-]+$') &&
+          !data.sideImageStoragePath.matches('.*\\.\\..*')
+        )) &&
+        data.expiresAt is string && data.expiresAt.size() >= 10 && data.expiresAt.size() <= 40 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidNotification(data, userId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'vehicleId',
+          'category',
+          'dedupeKey',
+          'title',
+          'body',
+          'severity',
+          'read',
+          'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId',
+          'vehicleId',
+          'category',
+          'dedupeKey',
+          'title',
+          'body',
+          'severity',
+          'dueDate',
+          'leadDays',
+          'read',
+          'createdAt'
+        ]) &&
+        data.ownerId is string && data.ownerId == request.auth.uid && data.ownerId == userId &&
         isValidId(data.vehicleId) &&
         data.category in [
-          'soat_expiry', 'rtm_expiry', 'new_fines', 'fines_discount',
-          'pico_y_placa', 'vehicle_taxes', 'document_change', 'preventive_maintenance'
+          'soat_expiry',
+          'rtm_expiry',
+          'license_expiry',
+          'all_risk_expiry',
+          'new_fines',
+          'fines_discount',
+          'pico_y_placa',
+          'vehicle_taxes',
+          'document_change',
+          'preventive_maintenance',
+          'payment_confirmed'
         ] &&
         data.dedupeKey is string && data.dedupeKey.size() >= 4 && data.dedupeKey.size() <= 120 &&
         data.title is string && data.title.size() >= 2 && data.title.size() <= 120 &&
         data.body is string && data.body.size() >= 2 && data.body.size() <= 400 &&
         data.severity in ['green', 'yellow', 'red', 'gray'] &&
+        (!('dueDate' in data) || (data.dueDate is string && data.dueDate.size() <= 10)) &&
+        (!('leadDays' in data) || (data.leadDays is number && data.leadDays in [0, 1, 3, 7, 15, 30])) &&
         data.read is bool &&
         data.createdAt is timestamp;
     }
 
-    function isValidVehicleLookupAudit(data, userId) {
+    function isValidLookupAudit(data, userId) {
       return data.keys().hasAll([
-          'ownerId', 'maskedPlate', 'maskedOwnerDoc',
-          'sourcesCount', 'consentVersion', 'createdAt'
+          'ownerId',
+          'maskedPlate',
+          'maskedOwnerDoc',
+          'sourcesCount',
+          'consentVersion',
+          'createdAt'
         ]) &&
         data.keys().hasOnly([
-          'ownerId', 'maskedPlate', 'maskedOwnerDoc',
-          'sourcesCount', 'consentVersion', 'createdAt'
+          'ownerId',
+          'maskedPlate',
+          'maskedOwnerDoc',
+          'providerName',
+          'sourcesCount',
+          'consentVersion',
+          'retentionDays',
+          'expiresAt',
+          'createdAt'
         ]) &&
-        isValidId(data.ownerId) &&
-        data.ownerId == userId &&
+        data.ownerId is string && data.ownerId == request.auth.uid && data.ownerId == userId &&
         data.maskedPlate is string && data.maskedPlate.size() >= 4 && data.maskedPlate.size() <= 16 &&
         data.maskedOwnerDoc is string && data.maskedOwnerDoc.size() >= 4 && data.maskedOwnerDoc.size() <= 32 &&
+        (!('providerName' in data) || (data.providerName is string && data.providerName.size() <= 64)) &&
         data.sourcesCount is number && data.sourcesCount >= 1 && data.sourcesCount <= 20 &&
         data.consentVersion is string && data.consentVersion.size() >= 2 && data.consentVersion.size() <= 32 &&
+        (!('retentionDays' in data) || (data.retentionDays is number && data.retentionDays >= 1 && data.retentionDays <= 365)) &&
+        (!('expiresAt' in data) || (data.expiresAt is string && data.expiresAt.size() <= 40)) &&
         data.createdAt is timestamp;
     }
 
-    // --- Collection Rules ---
+    function isValidTroppiConversation(data, userId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'title',
+          'messages',
+          'retentionDays',
+          'expiresAt',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId',
+          'title',
+          'vehicleId',
+          'plate',
+          'messages',
+          'retentionDays',
+          'expiresAt',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.ownerId is string && data.ownerId == request.auth.uid && data.ownerId == userId &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+        (!('vehicleId' in data) || isOptionalId(data.vehicleId)) &&
+        (!('plate' in data) || isOptionalPlate(data.plate)) &&
+        data.messages is list && data.messages.size() >= 1 && data.messages.size() <= 40 &&
+        data.messages[0] is map &&
+        data.retentionDays is number && data.retentionDays >= 1 && data.retentionDays <= 90 &&
+        data.expiresAt is string && data.expiresAt.size() >= 10 && data.expiresAt.size() <= 40 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidUserFileAsset(data, userId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'category',
+          'storagePath',
+          'storageBackend',
+          'fileName',
+          'contentType',
+          'sizeBytes',
+          'sha256Hex',
+          'hasTransparency',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId',
+          'vehicleId',
+          'plate',
+          'category',
+          'storagePath',
+          'storageBackend',
+          'fileName',
+          'contentType',
+          'sizeBytes',
+          'sha256Hex',
+          'hasTransparency',
+          'width',
+          'height',
+          'renderKey',
+          'expiresAt',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.ownerId is string && data.ownerId == request.auth.uid && data.ownerId == userId &&
+        (!('vehicleId' in data) || isOptionalId(data.vehicleId)) &&
+        (!('plate' in data) || isOptionalPlate(data.plate)) &&
+        data.category in [
+          'profile_photo',
+          'vehicle_photo',
+          'vehicle_side_render',
+          'soat_pdf',
+          'todo_riesgo_pdf',
+          'rtm_pdf',
+          'tarjeta_propiedad',
+          'consulta_troppa_pdf',
+          'comprobante_pago',
+          'factura',
+          'otro'
+        ] &&
+        data.storagePath is string &&
+        data.storagePath.size() >= 8 &&
+        data.storagePath.size() <= 360 &&
+        data.storagePath.matches('^users/' + userId + '/[a-zA-Z0-9_./\\-]+$') &&
+        !data.storagePath.matches('.*\\.\\..*') &&
+        data.storageBackend in ['firebase_storage', 'server_private_vault'] &&
+        data.fileName is string && data.fileName.size() >= 1 && data.fileName.size() <= 160 &&
+        data.contentType in ['image/webp', 'image/png', 'image/jpeg', 'application/pdf'] &&
+        data.sizeBytes is number && data.sizeBytes >= 1 && data.sizeBytes <= 10485760 &&
+        data.sha256Hex is string && data.sha256Hex.size() >= 8 && data.sha256Hex.size() <= 128 &&
+        data.hasTransparency is bool &&
+        (!('width' in data) || (data.width is number && data.width >= 1 && data.width <= 8000)) &&
+        (!('height' in data) || (data.height is number && data.height >= 1 && data.height <= 8000)) &&
+        (!('renderKey' in data) || (data.renderKey is string && data.renderKey.size() <= 96)) &&
+        (!('expiresAt' in data) || (data.expiresAt is string && data.expiresAt.size() <= 40)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidLegalBookmark(data, userId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'kind',
+          'normCitation',
+          'summary',
+          'officialSourceUrl',
+          'jurisdictionCity',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId',
+          'kind',
+          'recordId',
+          'normCitation',
+          'articleNumber',
+          'question',
+          'summary',
+          'officialSourceUrl',
+          'jurisdictionCity',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.ownerId is string && data.ownerId == request.auth.uid && data.ownerId == userId &&
+        data.kind in ['article', 'favorite_query'] &&
+        (!('recordId' in data) || isOptionalId(data.recordId)) &&
+        data.normCitation is string && data.normCitation.size() >= 2 && data.normCitation.size() <= 180 &&
+        (!('articleNumber' in data) || (data.articleNumber is string && data.articleNumber.size() <= 48)) &&
+        (!('question' in data) || (data.question is string && data.question.size() <= 240)) &&
+        data.summary is string && data.summary.size() >= 2 && data.summary.size() <= 600 &&
+        data.officialSourceUrl is string &&
+        data.officialSourceUrl.size() >= 10 &&
+        data.officialSourceUrl.size() <= 500 &&
+        data.officialSourceUrl.matches('^https?://.+\\.gov\\.co(/.*)?$') &&
+        data.jurisdictionCity is string && data.jurisdictionCity.size() >= 2 && data.jurisdictionCity.size() <= 40 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidLegalProcedureDoc(data, userId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'docCategory',
+          'title',
+          'authorityName',
+          'city',
+          'plate',
+          'comparendoNumber',
+          'infractionCode',
+          'infractionDate',
+          'summary',
+          'contentText',
+          'citationsSummary',
+          'officialSourceUrls',
+          'submittedToAuthority',
+          'authorizedByUserAt',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId',
+          'docCategory',
+          'draftType',
+          'title',
+          'authorityName',
+          'city',
+          'plate',
+          'comparendoNumber',
+          'infractionCode',
+          'infractionDate',
+          'summary',
+          'contentText',
+          'citationsSummary',
+          'officialSourceUrls',
+          'submittedToAuthority',
+          'authorizedByUserAt',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.ownerId is string && data.ownerId == request.auth.uid && data.ownerId == userId &&
+        data.docCategory in ['draft_document', 'comparendo_analysis', 'procedure_consultation'] &&
+        (!('draftType' in data) || data.draftType in [
+          'derecho_peticion',
+          'solicitud_informacion',
+          'solicitud_audiencia',
+          'recurso_administrativo'
+        ]) &&
+        data.title is string && data.title.size() >= 2 && data.title.size() <= 160 &&
+        data.authorityName is string && data.authorityName.size() <= 160 &&
+        data.city is string && data.city.size() >= 2 && data.city.size() <= 40 &&
+        isOptionalPlate(data.plate) &&
+        data.comparendoNumber is string && data.comparendoNumber.size() <= 64 &&
+        data.infractionCode is string && data.infractionCode.size() <= 24 &&
+        data.infractionDate is string && data.infractionDate.size() <= 10 &&
+        data.summary is string && data.summary.size() >= 2 && data.summary.size() <= 600 &&
+        data.contentText is string && data.contentText.size() >= 10 && data.contentText.size() <= 12000 &&
+        data.citationsSummary is list && data.citationsSummary.size() <= 12 &&
+        (data.citationsSummary.size() == 0 || data.citationsSummary[0] is string) &&
+        data.officialSourceUrls is list && data.officialSourceUrls.size() <= 12 &&
+        (data.officialSourceUrls.size() == 0 || data.officialSourceUrls[0] is string) &&
+        data.submittedToAuthority == false &&
+        data.authorizedByUserAt is string && data.authorizedByUserAt.size() >= 10 && data.authorizedByUserAt.size() <= 40 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidProviderQueryCache(data, userId) {
+      return data.keys().hasAll([
+          'uid',
+          'ownerId',
+          'vehicleId',
+          'plate',
+          'providerId',
+          'providerName',
+          'endpoint',
+          'domain',
+          'authorizedResult',
+          'queriedAt',
+          'sourceUpdatedAt',
+          'verificationStatus',
+          'creditsConsumed',
+          'queryCostCop',
+          'costCurrency',
+          'expiresAt',
+          'retentionPolicyDays',
+          'staleAfterAt',
+          'triggerMode',
+          'servedFromCache',
+          'deduplicatedReason',
+          'consentVersion',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid',
+          'ownerId',
+          'vehicleId',
+          'plate',
+          'providerId',
+          'providerName',
+          'endpoint',
+          'domain',
+          'authorizedResult',
+          'queriedAt',
+          'sourceUpdatedAt',
+          'verificationStatus',
+          'creditsConsumed',
+          'queryCostCop',
+          'costCurrency',
+          'expiresAt',
+          'retentionPolicyDays',
+          'staleAfterAt',
+          'triggerMode',
+          'servedFromCache',
+          'deduplicatedReason',
+          'consentVersion',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.uid is string && data.uid == request.auth.uid && data.uid == userId &&
+        data.ownerId is string && data.ownerId == request.auth.uid && data.ownerId == userId &&
+        isOptionalId(data.vehicleId) &&
+        isValidPlate(data.plate) &&
+        data.providerId is string && data.providerId.size() >= 2 && data.providerId.size() <= 48 &&
+        data.providerId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.providerName is string && data.providerName.size() >= 2 && data.providerName.size() <= 96 &&
+        data.endpoint is string && data.endpoint.size() >= 1 && data.endpoint.size() <= 120 &&
+        data.endpoint.matches('^/[a-zA-Z0-9/_.-]*$') &&
+        data.domain in [
+          'pico_y_placa',
+          'fines_simit',
+          'soat',
+          'rtm',
+          'taxes',
+          'commercial_valuation',
+          'technical_specs',
+          'ownership_history',
+          'accidents_claims',
+          'liens_embargoes_pledges',
+          'driver_license',
+          'full_intelligence'
+        ] &&
+        data.authorizedResult is map &&
+        data.authorizedResult.keys().hasAll([
+          'reportId',
+          'completeness',
+          'summaryHeadline',
+          'recordsCount',
+          'fieldsUpdated',
+          'hasAlerts'
+        ]) &&
+        data.authorizedResult.keys().hasOnly([
+          'reportId',
+          'completeness',
+          'summaryHeadline',
+          'recordsCount',
+          'fieldsUpdated',
+          'hasAlerts'
+        ]) &&
+        data.authorizedResult.reportId is string && data.authorizedResult.reportId.size() >= 1 && data.authorizedResult.reportId.size() <= 80 &&
+        data.authorizedResult.completeness in ['complete', 'partial', 'unavailable'] &&
+        data.authorizedResult.summaryHeadline is string && data.authorizedResult.summaryHeadline.size() >= 1 && data.authorizedResult.summaryHeadline.size() <= 180 &&
+        data.authorizedResult.recordsCount is number && data.authorizedResult.recordsCount >= 0 && data.authorizedResult.recordsCount <= 10000 &&
+        data.authorizedResult.fieldsUpdated is list && data.authorizedResult.fieldsUpdated.size() <= 24 &&
+        data.authorizedResult.hasAlerts is bool &&
+        data.queriedAt is string && data.queriedAt.size() >= 10 && data.queriedAt.size() <= 40 &&
+        data.sourceUpdatedAt is string && data.sourceUpdatedAt.size() >= 10 && data.sourceUpdatedAt.size() <= 40 &&
+        data.verificationStatus in ['verified', 'stale', 'unavailable', 'query_error'] &&
+        data.creditsConsumed is number && data.creditsConsumed >= 0 && data.creditsConsumed <= 1000 &&
+        data.queryCostCop is number && data.queryCostCop >= 0 && data.queryCostCop <= 5000000 &&
+        data.costCurrency == 'COP' &&
+        data.expiresAt is string && data.expiresAt.size() >= 10 && data.expiresAt.size() <= 40 &&
+        data.retentionPolicyDays is number && data.retentionPolicyDays >= 1 && data.retentionPolicyDays <= 30 &&
+        data.staleAfterAt is string && data.staleAfterAt.size() >= 10 && data.staleAfterAt.size() <= 40 &&
+        data.triggerMode in ['manual', 'scheduled', 'initial'] &&
+        data.servedFromCache is bool &&
+        data.deduplicatedReason in ['none', 'cache_hit', 'in_flight_coalesced', 'cooldown_guard'] &&
+        data.consentVersion is string && data.consentVersion.size() >= 2 && data.consentVersion.size() <= 32 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    // =========================================================================
+    // 1. /users/{userId} — PRIVATE PROFILE, DRIVER DOCS, PREFS, PRIVACY
+    // =========================================================================
     match /users/{userId} {
-      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
       allow list: if false;
+      allow get: if isValidId(userId) && isOwner(userId);
 
       allow create: if isValidId(userId) &&
         isOwner(userId) &&
         isValidUserProfile(incoming(), userId) &&
         incoming().createdAt == request.time &&
+        incoming().lastLoginAt == request.time &&
         incoming().updatedAt == request.time;
 
       allow update: if isValidId(userId) &&
+        isOwner(userId) &&
         isValidUserProfile(incoming(), userId) &&
         incoming().ownerId == existing().ownerId &&
         incoming().createdAt == existing().createdAt &&
-        incoming().updatedAt == request.time && (
-          isAdmin() ||
-          (isOwner(userId) &&
+        (!('uid' in existing()) || incoming().uid == existing().uid) &&
+        incoming().updatedAt == request.time &&
+        (
+          (
             incoming().diff(existing()).affectedKeys().hasOnly([
-              'displayName', 'city', 'habeasDataAccepted',
-              'reminderLeadDays', 'pushEnabled', 'updatedAt'
-            ]))
+              'uid', 'displayName', 'email', 'photoURL', 'preferences', 'pushEnabled',
+              'reminderLeadDays', 'reminderCategories',
+              'activeVehicleId', 'driverDocs', 'privacySettings', 'lastLoginAt', 'updatedAt'
+            ]) &&
+            incoming().lastLoginAt == request.time
+          ) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['preferences', 'pushEnabled', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['activeVehicleId', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['activeVehicleId', 'preferences', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['driverDocs', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['privacySettings', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['reminderLeadDays', 'reminderCategories', 'pushEnabled', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'city', 'reminderLeadDays', 'reminderCategories', 'pushEnabled', 'updatedAt'])
         );
 
-      allow delete: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow delete: if isValidId(userId) && isOwner(userId);
 
-      // Subcollection: Authorized Vehicles
+      // =======================================================================
+      // 2. /users/{userId}/vehicles/{vehicleId} — GARAGE CARS & MOTORCYCLES
+      // =======================================================================
       match /vehicles/{vehicleId} {
-        allow get: if isValidId(userId) && isValidId(vehicleId) &&
-          (isOwner(userId) || isAdmin());
+        allow get: if isValidId(userId) && isValidId(vehicleId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId) && existing().ownerId == userId;
 
-        allow list: if isValidId(userId) &&
-          (isOwner(userId) || isAdmin()) &&
-          existing().ownerId == userId;
-
-        allow create: if isValidId(userId) && isValidId(vehicleId) &&
+        allow create: if isValidId(userId) &&
+          isValidId(vehicleId) &&
           isOwner(userId) &&
           isValidUserVehicle(incoming(), userId) &&
           incoming().createdAt == request.time &&
           incoming().updatedAt == request.time &&
           parentUserExists(userId);
 
-        allow update: if isValidId(userId) && isValidId(vehicleId) &&
+        allow update: if isValidId(userId) &&
+          isValidId(vehicleId) &&
+          isOwner(userId) &&
           isValidUserVehicle(incoming(), userId) &&
           incoming().ownerId == existing().ownerId &&
           incoming().plate == existing().plate &&
           incoming().createdAt == existing().createdAt &&
-          incoming().updatedAt == request.time && (
-            isAdmin() ||
-            (isOwner(userId) && parentUserExists(userId) &&
-              incoming().diff(existing()).affectedKeys().hasOnly([
-                'vehicleClass', 'cityCode', 'maskedOwnerDoc', 'isPrimary',
-                'brand', 'model', 'soatExpiryDate', 'rtmExpiryDate',
-                'lastLookupAt', 'updatedAt'
-              ]))
-          );
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'vehicleClass', 'vehicleClassLabel', 'vehicleType', 'bodywork', 'fuelType',
+            'cityCode', 'maskedOwnerDoc', 'isPrimary',
+            'catalogId', 'brand', 'model', 'line', 'version', 'trimLevel', 'generation',
+            'engineSpec', 'transmission', 'batteryCapacityKwh', 'catalogProvider',
+            'catalogValidationStatus', 'year', 'displacementCc', 'color',
+            'serviceType', 'powertrain', 'imageUrl', 'imageSource', 'imageCreatedAt',
+            'imageVerificationStatus', 'imageIsRepresentative', 'imageTransparentVerified',
+            'imageRequiresUserConfirmation', 'sideImageStoragePath',
+            'carImagesRef', 'model3DRef',
+            'specsStatus', 'specsCheckedAt', 'soatExpiryDate', 'soatInsurer', 'soatCheckedAt',
+            'rtmExpiryDate', 'rtmCdaName', 'rtmCheckedAt', 'taxes', 'odometer',
+            'oilReminder', 'finesSummary', 'maintenanceReminders', 'authorizedTechnicalInfo',
+            'lookupHistory', 'lastLookupAt', 'updatedAt'
+          ]) &&
+          parentUserExists(userId);
 
-        allow delete: if isValidId(userId) && isValidId(vehicleId) &&
-          (isOwner(userId) || isAdmin());
+        allow delete: if isValidId(userId) && isValidId(vehicleId) && isOwner(userId);
       }
 
-      // Subcollection: Deduplicated Vehicular Notifications
-      match /notifications/{notificationId} {
-        allow get: if isValidId(userId) && isValidId(notificationId) &&
-          (isOwner(userId) || isAdmin());
+      // =======================================================================
+      // 3. /users/{userId}/fines/{fineId} — FINES & COMPARENDOS
+      // =======================================================================
+      match /fines/{fineId} {
+        allow get: if isValidId(userId) && isValidId(fineId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId) && existing().ownerId == userId;
 
-        allow list: if isValidId(userId) &&
-          (isOwner(userId) || isAdmin()) &&
-          existing().ownerId == userId;
-
-        allow create: if isValidId(userId) && isValidId(notificationId) &&
+        allow create: if isValidId(userId) &&
+          isValidId(fineId) &&
           isOwner(userId) &&
-          isValidVehicleNotification(incoming(), userId) &&
+          isValidUserFine(incoming(), userId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          parentUserExists(userId);
+
+        allow update: if isValidId(userId) &&
+          isValidId(fineId) &&
+          isOwner(userId) &&
+          isValidUserFine(incoming(), userId) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          existing().status != 'anulado' &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'vehicleId', 'plate', 'kind', 'comparendoNumber', 'infractionCode',
+            'infractionDate', 'notificationDate', 'cityCode', 'location',
+            'description', 'authorityName', 'originalAmountCop', 'pendingAmountCop',
+            'status', 'paymentDeadline', 'officialSourceLabel', 'paymentReference',
+            'notes', 'updatedAt'
+          ]) &&
+          parentUserExists(userId);
+
+        allow delete: if isValidId(userId) && isValidId(fineId) && isOwner(userId);
+      }
+
+      // =======================================================================
+      // 4. /users/{userId}/insurancePolicies/{policyId} — SOAT & TODO RIESGO
+      // =======================================================================
+      match /insurancePolicies/{policyId} {
+        allow get: if isValidId(userId) && isValidId(policyId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId) && existing().ownerId == userId;
+
+        allow create: if isValidId(userId) &&
+          isValidId(policyId) &&
+          isOwner(userId) &&
+          isValidInsurancePolicy(incoming(), userId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          parentUserExists(userId);
+
+        allow update: if isValidId(userId) &&
+          isValidId(policyId) &&
+          isOwner(userId) &&
+          isValidInsurancePolicy(incoming(), userId) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'vehicleId', 'plate', 'kind', 'coverageType', 'insurer', 'policyNumber',
+            'issueDate', 'expiryDate', 'alertDaysBefore', 'assistancePhone',
+            'deductibleNote', 'status', 'sourceLabel', 'documentId', 'updatedAt'
+          ]) &&
+          parentUserExists(userId);
+
+        allow delete: if isValidId(userId) && isValidId(policyId) && isOwner(userId);
+      }
+
+      // =======================================================================
+      // 5. /users/{userId}/maintenances/{maintenanceId} — MAINTENANCE, RTM, EXPENSES
+      // =======================================================================
+      match /maintenances/{maintenanceId} {
+        allow get: if isValidId(userId) && isValidId(maintenanceId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId) && existing().ownerId == userId;
+
+        allow create: if isValidId(userId) &&
+          isValidId(maintenanceId) &&
+          isOwner(userId) &&
+          isValidMaintenanceEntry(incoming(), userId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          parentUserExists(userId);
+
+        allow update: if isValidId(userId) &&
+          isValidId(maintenanceId) &&
+          isOwner(userId) &&
+          isValidMaintenanceEntry(incoming(), userId) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'vehicleId', 'plate', 'entryKind', 'title', 'category', 'date',
+            'km', 'costCop', 'providerName', 'status', 'confirmationCode',
+            'notes', 'updatedAt'
+          ]) &&
+          parentUserExists(userId);
+
+        allow delete: if isValidId(userId) && isValidId(maintenanceId) && isOwner(userId);
+      }
+
+      // =======================================================================
+      // 6. /users/{userId}/purchases/{purchaseId} — PURCHASES & PAYMENTS
+      // =======================================================================
+      match /purchases/{purchaseId} {
+        allow get: if isValidId(userId) && isValidId(purchaseId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId) && existing().ownerId == userId;
+
+        allow create: if isValidId(userId) &&
+          isValidId(purchaseId) &&
+          isOwner(userId) &&
+          isValidPurchasePayment(incoming(), userId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          parentUserExists(userId);
+
+        allow update: if isValidId(userId) &&
+          isValidId(purchaseId) &&
+          isOwner(userId) &&
+          isValidPurchasePayment(incoming(), userId) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          !(existing().status in ['cancelled', 'cancelado', 'reembolsado']) &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'vehicleId', 'plate', 'product', 'providerId', 'providerName',
+            'status', 'channel', 'amountCop', 'currency', 'externalReference',
+            'notes', 'transactionId', 'gateway', 'gatewayEnvironment',
+            'onepayPaymentId', 'onepayChargeId', 'paymentMethod', 'paymentLink',
+            'receiptNumber', 'reportId', 'reportNumber', 'refundStatus',
+            'refundReason', 'reconciledAt', 'paidAt', 'updatedAt'
+          ]) &&
+          parentUserExists(userId);
+
+        allow delete: if isValidId(userId) && isValidId(purchaseId) && isOwner(userId);
+      }
+
+      // =======================================================================
+      // 7. /users/{userId}/vehicleHistories/{historyId} — TIME-BOUNDED API HISTORIES
+      // =======================================================================
+      match /vehicleHistories/{historyId} {
+        allow get: if isValidId(userId) && isValidId(historyId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId) && existing().ownerId == userId;
+
+        allow create: if isValidId(userId) &&
+          isValidId(historyId) &&
+          isOwner(userId) &&
+          isValidVehicleHistory(incoming(), userId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          parentUserExists(userId);
+
+        allow update: if false;
+        allow delete: if isValidId(userId) && isValidId(historyId) && isOwner(userId);
+      }
+
+      // =======================================================================
+      // 7b. /users/{userId}/vehicleIntelligence/{reportId} — UNIFIED MULTI-PROVIDER INTELLIGENCE
+      // =======================================================================
+      match /vehicleIntelligence/{reportId} {
+        allow get: if isValidId(userId) && isValidId(reportId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId) && existing().ownerId == userId;
+
+        allow create: if isValidId(userId) &&
+          isValidId(reportId) &&
+          isOwner(userId) &&
+          isValidVehicleIntelligence(incoming(), userId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          parentUserExists(userId);
+
+        allow update: if false;
+        allow delete: if isValidId(userId) && isValidId(reportId) && isOwner(userId);
+      }
+
+      // =======================================================================
+      // 7c. /users/{userId}/premiumHistories/{reportId} — HISTORIAL VEHICULAR PREMIUM (16 SECTIONS)
+      // =======================================================================
+      match /premiumHistories/{reportId} {
+        allow get: if isValidId(userId) && isValidId(reportId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId) && existing().ownerId == userId;
+
+        allow create: if isValidId(userId) &&
+          isValidId(reportId) &&
+          isOwner(userId) &&
+          isValidPremiumVehicleHistory(incoming(), userId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          parentUserExists(userId);
+
+        allow update: if false;
+        allow delete: if isValidId(userId) && isValidId(reportId) && isOwner(userId);
+      }
+
+      // =======================================================================
+      // 8. /users/{userId}/pdfReports/{reportId} — PDF REPORTS & POLICY METADATA
+      // =======================================================================
+      match /pdfReports/{reportId} {
+        allow get: if isValidId(userId) && isValidId(reportId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId) && existing().ownerId == userId;
+
+        allow create: if isValidId(userId) &&
+          isValidId(reportId) &&
+          isOwner(userId) &&
+          isValidPdfReport(incoming(), userId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          parentUserExists(userId);
+
+        allow update: if isValidId(userId) &&
+          isValidId(reportId) &&
+          isOwner(userId) &&
+          isValidPdfReport(incoming(), userId) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'vehicleId', 'plate', 'kind', 'label', 'fileName', 'mimeType',
+            'sizeBytes', 'sha256Hex', 'storagePath', 'storageScope',
+            'sourceProvider', 'expiresAt', 'updatedAt'
+          ]) &&
+          parentUserExists(userId);
+
+        allow delete: if isValidId(userId) && isValidId(reportId) && isOwner(userId);
+      }
+
+      // =======================================================================
+      // 9. /users/{userId}/notifications/{notificationId} — VEHICLE ALERTS
+      // =======================================================================
+      match /notifications/{notificationId} {
+        allow get: if isValidId(userId) && isValidId(notificationId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId) && existing().ownerId == userId;
+
+        allow create: if isValidId(userId) &&
+          isValidId(notificationId) &&
+          isOwner(userId) &&
+          isValidNotification(incoming(), userId) &&
           incoming().createdAt == request.time &&
           parentUserExists(userId) &&
           exists(/databases/$(database)/documents/users/$(userId)/vehicles/$(incoming().vehicleId));
 
-        allow update: if isValidId(userId) && isValidId(notificationId) &&
-          isValidVehicleNotification(incoming(), userId) &&
+        allow update: if isValidId(userId) &&
+          isValidId(notificationId) &&
+          isOwner(userId) &&
+          isValidNotification(incoming(), userId) &&
           incoming().ownerId == existing().ownerId &&
           incoming().vehicleId == existing().vehicleId &&
-          incoming().dedupeKey == existing().dedupeKey &&
-          incoming().createdAt == existing().createdAt && (
-            isAdmin() ||
-            (isOwner(userId) && parentUserExists(userId) &&
-              incoming().diff(existing()).affectedKeys().hasOnly(['read']))
-          );
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['read']) &&
+          parentUserExists(userId);
 
-        allow delete: if isValidId(userId) && isValidId(notificationId) &&
-          (isOwner(userId) || isAdmin());
+        allow delete: if isValidId(userId) && isValidId(notificationId) && isOwner(userId);
       }
 
-      // Subcollection: Privacy-Safe Lookup Audit Trail (append-only, deletable on Ley 1581 purge)
+      // =======================================================================
+      // 10. /users/{userId}/lookupAudits/{auditId} — LEY 1581 MASKED API AUDITS
+      // =======================================================================
       match /lookupAudits/{auditId} {
-        allow get: if isValidId(userId) && isValidId(auditId) &&
-          (isOwner(userId) || isAdmin());
+        allow get: if isValidId(userId) && isValidId(auditId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId) && existing().ownerId == userId;
 
-        allow list: if isValidId(userId) &&
-          (isOwner(userId) || isAdmin()) &&
-          existing().ownerId == userId;
-
-        allow create: if isValidId(userId) && isValidId(auditId) &&
+        allow create: if isValidId(userId) &&
+          isValidId(auditId) &&
           isOwner(userId) &&
-          isValidVehicleLookupAudit(incoming(), userId) &&
+          isValidLookupAudit(incoming(), userId) &&
           incoming().createdAt == request.time &&
           parentUserExists(userId);
 
         allow update: if false;
+        allow delete: if isValidId(userId) && isValidId(auditId) && isOwner(userId);
+      }
 
-        allow delete: if isValidId(userId) && isValidId(auditId) &&
-          (isOwner(userId) || isAdmin());
+      // =======================================================================
+      // 11. /users/{userId}/troppiConversations/{conversationId} — PRIVACY-GATED CHATS
+      // =======================================================================
+      match /troppiConversations/{conversationId} {
+        allow get: if isValidId(userId) && isValidId(conversationId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId) && existing().ownerId == userId;
+
+        allow create: if isValidId(userId) &&
+          isValidId(conversationId) &&
+          isOwner(userId) &&
+          isValidTroppiConversation(incoming(), userId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          parentUserExists(userId) &&
+          troppiSaveEnabled(userId);
+
+        allow update: if isValidId(userId) &&
+          isValidId(conversationId) &&
+          isOwner(userId) &&
+          isValidTroppiConversation(incoming(), userId) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'vehicleId', 'plate', 'messages', 'retentionDays', 'expiresAt', 'updatedAt'
+          ]) &&
+          parentUserExists(userId) &&
+          troppiSaveEnabled(userId);
+
+        allow delete: if isValidId(userId) && isValidId(conversationId) && isOwner(userId);
+      }
+
+      // =======================================================================
+      // 12. /users/{userId}/files/{fileId} — PRIVATE FILE STORAGE MANIFEST
+      // =======================================================================
+      match /files/{fileId} {
+        allow get: if isValidId(userId) && isValidId(fileId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId) && existing().ownerId == userId;
+
+        allow create: if isValidId(userId) &&
+          isValidId(fileId) &&
+          isOwner(userId) &&
+          isValidUserFileAsset(incoming(), userId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          parentUserExists(userId);
+
+        allow update: if isValidId(userId) &&
+          isValidId(fileId) &&
+          isOwner(userId) &&
+          isValidUserFileAsset(incoming(), userId) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().storagePath == existing().storagePath &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'vehicleId', 'plate', 'fileName', 'sizeBytes', 'sha256Hex',
+            'hasTransparency', 'width', 'height', 'renderKey', 'expiresAt', 'updatedAt'
+          ]) &&
+          parentUserExists(userId);
+
+        allow delete: if isValidId(userId) && isValidId(fileId) && isOwner(userId);
+      }
+
+      // =======================================================================
+      // 13. /users/{userId}/providerQueryCache/{cacheId} — INTELLIGENT QUERY CACHE & AUDIT
+      // =======================================================================
+      match /providerQueryCache/{cacheId} {
+        allow get: if isValidId(userId) && isValidId(cacheId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId) && existing().ownerId == userId;
+
+        allow create: if isValidId(userId) &&
+          isValidId(cacheId) &&
+          isOwner(userId) &&
+          isValidProviderQueryCache(incoming(), userId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          parentUserExists(userId);
+
+        allow update: if isValidId(userId) &&
+          isValidId(cacheId) &&
+          isOwner(userId) &&
+          isValidProviderQueryCache(incoming(), userId) &&
+          incoming().uid == existing().uid &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().providerId == existing().providerId &&
+          incoming().endpoint == existing().endpoint &&
+          incoming().domain == existing().domain &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'vehicleId',
+            'plate',
+            'providerName',
+            'authorizedResult',
+            'queriedAt',
+            'sourceUpdatedAt',
+            'verificationStatus',
+            'creditsConsumed',
+            'queryCostCop',
+            'expiresAt',
+            'retentionPolicyDays',
+            'staleAfterAt',
+            'triggerMode',
+            'servedFromCache',
+            'deduplicatedReason',
+            'consentVersion',
+            'updatedAt'
+          ]) &&
+          parentUserExists(userId);
+
+        allow delete: if isValidId(userId) && isValidId(cacheId) && isOwner(userId);
+      }
+
+      // =======================================================================
+      // 14. /users/{userId}/legalBookmarks/{bookmarkId} — SAVED LEGAL ARTICLES & QUERIES
+      // =======================================================================
+      match /legalBookmarks/{bookmarkId} {
+        allow get: if isValidId(userId) && isValidId(bookmarkId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId) && existing().ownerId == userId;
+
+        allow create: if isValidId(userId) &&
+          isValidId(bookmarkId) &&
+          isOwner(userId) &&
+          isValidLegalBookmark(incoming(), userId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          parentUserExists(userId);
+
+        allow update: if isValidId(userId) &&
+          isValidId(bookmarkId) &&
+          isOwner(userId) &&
+          isValidLegalBookmark(incoming(), userId) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'normCitation',
+            'articleNumber',
+            'question',
+            'summary',
+            'officialSourceUrl',
+            'jurisdictionCity',
+            'updatedAt'
+          ]) &&
+          parentUserExists(userId);
+
+        allow delete: if isValidId(userId) && isValidId(bookmarkId) && isOwner(userId);
+      }
+
+      // =======================================================================
+      // 15. /users/{userId}/legalDocuments/{docId} — USER-AUTHORIZED LEGAL DRAFTS & ANALYSES
+      // =======================================================================
+      match /legalDocuments/{docId} {
+        allow get: if isValidId(userId) && isValidId(docId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId) && existing().ownerId == userId;
+
+        allow create: if isValidId(userId) &&
+          isValidId(docId) &&
+          isOwner(userId) &&
+          isValidLegalProcedureDoc(incoming(), userId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          parentUserExists(userId);
+
+        allow update: if isValidId(userId) &&
+          isValidId(docId) &&
+          isOwner(userId) &&
+          isValidLegalProcedureDoc(incoming(), userId) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().docCategory == existing().docCategory &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'title',
+            'authorityName',
+            'city',
+            'plate',
+            'comparendoNumber',
+            'infractionCode',
+            'infractionDate',
+            'summary',
+            'contentText',
+            'citationsSummary',
+            'officialSourceUrls',
+            'authorizedByUserAt',
+            'updatedAt'
+          ]) &&
+          parentUserExists(userId);
+
+        allow delete: if isValidId(userId) && isValidId(docId) && isOwner(userId);
       }
     }
   }

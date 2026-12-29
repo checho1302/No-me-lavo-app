@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   BellRing,
   Bike,
@@ -26,11 +26,13 @@ import {
 import {
   OFFICIAL_VEHICLE_SOURCES,
   addVehicleToGarage,
+  appendVehicleLookupHistory,
   evaluateMaintenanceReminderItem,
   evaluateVehicleObligations,
   formatVehicleDisplayHeadline,
   getActiveGarageVehicle,
   getCityOption,
+  normalizePlateKey,
   removeGarageVehicle,
   updateGarageVehicle,
   type ColombianCityCode,
@@ -67,6 +69,14 @@ import {
   evaluatePicoYPlacaForDate,
   type VehiclePowertrain,
 } from '../../utils/picoYPlacaLogic';
+import { useFirebaseAuth } from '../../contexts/FirebaseAuthContext';
+import { loadInsuranceStore } from '../../utils/insuranceLogic';
+import { loadRtmPeritajeStore } from '../../utils/rtmPeritajeLogic';
+import {
+  evaluateIsolatedVehicleObligations,
+  resolveIsolatedVehicleCommercialValuation,
+} from '../../utils/vehicleSwitchIsolationLogic';
+import { formatCop } from '../../utils/vehicleLogic';
 
 export type GarageDashboardTab =
   | 'consulta_integral'
@@ -81,6 +91,8 @@ interface GarageDashboardProps {
   garage: VirtualGarageState;
   onChangeGarage: (next: VirtualGarageState) => void;
   defaultCity?: ColombianCityCode;
+  initialTab?: GarageDashboardTab;
+  initialEditorSection?: ObligationEditorSection | null;
   fuelGpsStatus: FuelGpsTrackingStatus;
   fuelGpsError: string | null;
   onToggleFuelTracking: () => void;
@@ -94,6 +106,8 @@ export const GarageDashboard: React.FC<GarageDashboardProps> = ({
   garage,
   onChangeGarage,
   defaultCity = 'bogota',
+  initialTab = 'resumen',
+  initialEditorSection = null,
   fuelGpsStatus,
   fuelGpsError,
   onToggleFuelTracking,
@@ -102,17 +116,67 @@ export const GarageDashboard: React.FC<GarageDashboardProps> = ({
   onOpenRainMap,
   compactLayout = false,
 }) => {
-  const [subTab, setSubTab] = useState<GarageDashboardTab>('resumen');
-  const [showEmptyLookup, setShowEmptyLookup] = useState(false);
+  const [subTab, setSubTab] = useState<GarageDashboardTab>(initialTab);
+  const [showEmptyLookup, setShowEmptyLookup] = useState(initialTab === 'consulta_integral');
   const [addModalOpen, setAddModalOpen] = useState(false);
-  const [editorSection, setEditorSection] = useState<ObligationEditorSection | null>(null);
+  const [editorSection, setEditorSection] = useState<ObligationEditorSection | null>(
+    initialEditorSection
+  );
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
+  useEffect(() => {
+    setSubTab(initialTab);
+    setShowEmptyLookup(initialTab === 'consulta_integral');
+  }, [initialTab]);
+
+  useEffect(() => {
+    if (initialEditorSection) {
+      setEditorSection(initialEditorSection);
+    }
+  }, [initialEditorSection]);
+
+  const { user: firebaseUser, cloudData } = useFirebaseAuth();
   const activeVehicle = useMemo(() => getActiveGarageVehicle(garage), [garage]);
 
-  const evaluation = useMemo(
-    () => (activeVehicle ? evaluateVehicleObligations(activeVehicle) : null),
-    [activeVehicle]
+  const activeInsuranceStore = useMemo(
+    () =>
+      firebaseUser && cloudData?.uid === firebaseUser.uid
+        ? cloudData.insuranceStore
+        : loadInsuranceStore(),
+    [firebaseUser, cloudData]
+  );
+  const activeRtmStore = useMemo(
+    () =>
+      firebaseUser && cloudData?.uid === firebaseUser.uid
+        ? cloudData.rtmStore
+        : loadRtmPeritajeStore(),
+    [firebaseUser, cloudData]
+  );
+
+  const isolatedObligations = useMemo(
+    () =>
+      activeVehicle
+        ? evaluateIsolatedVehicleObligations({
+            vehicle: activeVehicle,
+            insuranceStore: activeInsuranceStore,
+            rtmStore: activeRtmStore,
+          })
+        : null,
+    [activeVehicle, activeInsuranceStore, activeRtmStore]
+  );
+  const evaluation = isolatedObligations?.evaluation ?? null;
+
+  const commercialValuation = useMemo(
+    () =>
+      activeVehicle
+        ? resolveIsolatedVehicleCommercialValuation(
+            activeVehicle,
+            firebaseUser && cloudData?.uid === firebaseUser.uid
+              ? cloudData.vehicleHistories
+              : null
+          )
+        : null,
+    [activeVehicle, firebaseUser, cloudData]
   );
 
   const advancedPicoToday = useMemo(
@@ -162,42 +226,71 @@ export const GarageDashboard: React.FC<GarageDashboardProps> = ({
   };
 
   const handleSaveDossierToGarage = (record: GarageVehicleRecord, setPrimary: boolean) => {
-    const existing = garage.vehicles.find((v) => v.plate === record.plate);
+    const normalizedPlate = normalizePlateKey(record.plate);
+    const existing = garage.vehicles.find((v) => normalizePlateKey(v.plate) === normalizedPlate);
     if (existing) {
-      const updated = updateGarageVehicle(garage, existing.id, (curr) => ({
-        ...curr,
-        profile: {
-          ...curr.profile,
-          vehicle: {
-            ...curr.profile.vehicle,
-            type: record.profile.vehicle.type,
-            brand: record.profile.vehicle.brand || curr.profile.vehicle.brand,
-            model: record.profile.vehicle.model || curr.profile.vehicle.model,
-            year: record.profile.vehicle.year ?? curr.profile.vehicle.year,
+      const updated = updateGarageVehicle(garage, existing.id, (curr) => {
+        let mergedHistory = curr.meta.lookupHistory ?? [];
+        for (const item of record.meta.lookupHistory ?? []) {
+          mergedHistory = appendVehicleLookupHistory(mergedHistory, item);
+        }
+        return {
+          ...curr,
+          profile: {
+            ...curr.profile,
+            vehicle: {
+              ...curr.profile.vehicle,
+              type: record.profile.vehicle.type,
+              brand: record.profile.vehicle.brand || curr.profile.vehicle.brand,
+              model: record.profile.vehicle.model || curr.profile.vehicle.model,
+              year: record.profile.vehicle.year || curr.profile.vehicle.year,
+              displacementCc:
+                record.profile.vehicle.displacementCc || curr.profile.vehicle.displacementCc,
+            },
+            documents: {
+              ...curr.profile.documents,
+              soatExpiryDate:
+                record.profile.documents.soatExpiryDate ?? curr.profile.documents.soatExpiryDate,
+              rtmExpiryDate:
+                record.profile.documents.rtmExpiryDate ?? curr.profile.documents.rtmExpiryDate,
+            },
           },
-          documents: {
-            ...curr.profile.documents,
-            soatExpiryDate:
-              record.profile.documents.soatExpiryDate ?? curr.profile.documents.soatExpiryDate,
-            rtmExpiryDate:
-              record.profile.documents.rtmExpiryDate ?? curr.profile.documents.rtmExpiryDate,
+          meta: {
+            ...curr.meta,
+            city: record.meta.city,
+            serviceType: record.meta.serviceType,
+            powertrain: record.meta.powertrain ?? curr.meta.powertrain,
+            line: record.meta.line || curr.meta.line,
+            version: record.meta.version || curr.meta.version,
+            generation: record.meta.generation || curr.meta.generation,
+            color: record.meta.color || curr.meta.color,
+            vehicleClassLabel: record.meta.vehicleClassLabel || curr.meta.vehicleClassLabel,
+            bodywork: record.meta.bodywork || curr.meta.bodywork,
+            fuelType: record.meta.fuelType || curr.meta.fuelType,
+            maskedOwnerDoc: record.meta.maskedOwnerDoc || curr.meta.maskedOwnerDoc,
+            sideImageStoragePath:
+              record.meta.sideImageStoragePath ?? curr.meta.sideImageStoragePath,
+            sideImageSource:
+              curr.meta.sideImageSource === 'user_photo'
+                ? 'user_photo'
+                : (record.meta.sideImageSource ?? curr.meta.sideImageSource),
+            imageCreatedAt: curr.meta.imageCreatedAt ?? record.meta.imageCreatedAt ?? null,
+            imageVerificationStatus:
+              curr.meta.imageVerificationStatus ?? record.meta.imageVerificationStatus,
+            imageIsRepresentative:
+              curr.meta.imageIsRepresentative ?? record.meta.imageIsRepresentative,
+            authorizedTechnicalInfo:
+              record.meta.authorizedTechnicalInfo ?? curr.meta.authorizedTechnicalInfo,
+            lookupHistory: mergedHistory,
+            soatInsurer: record.meta.soatInsurer || curr.meta.soatInsurer,
+            soatCheckedAt: record.meta.soatCheckedAt ?? curr.meta.soatCheckedAt,
+            rtmCdaName: record.meta.rtmCdaName || curr.meta.rtmCdaName,
+            rtmCheckedAt: record.meta.rtmCheckedAt ?? curr.meta.rtmCheckedAt,
+            fines: record.meta.fines.lastCheckedAt ? record.meta.fines : curr.meta.fines,
+            taxes: record.meta.taxes.lastCheckedAt ? record.meta.taxes : curr.meta.taxes,
           },
-        },
-        meta: {
-          ...curr.meta,
-          city: record.meta.city,
-          serviceType: record.meta.serviceType,
-          powertrain: record.meta.powertrain,
-          line: record.meta.line || curr.meta.line,
-          color: record.meta.color || curr.meta.color,
-          soatInsurer: record.meta.soatInsurer || curr.meta.soatInsurer,
-          soatCheckedAt: record.meta.soatCheckedAt ?? curr.meta.soatCheckedAt,
-          rtmCdaName: record.meta.rtmCdaName || curr.meta.rtmCdaName,
-          rtmCheckedAt: record.meta.rtmCheckedAt ?? curr.meta.rtmCheckedAt,
-          fines: record.meta.fines.lastCheckedAt ? record.meta.fines : curr.meta.fines,
-          taxes: record.meta.taxes.lastCheckedAt ? record.meta.taxes : curr.meta.taxes,
-        },
-      }));
+        };
+      });
       onChangeGarage({
         ...updated,
         activeVehicleId: setPrimary ? existing.id : updated.activeVehicleId,
@@ -219,10 +312,14 @@ export const GarageDashboard: React.FC<GarageDashboardProps> = ({
     onChangeGarage(
       updateGarageVehicle(garage, activeVehicle.id, (curr) => ({
         ...curr,
-        plate:
-          nextProfile.vehicle.plate?.trim().toUpperCase().replace(/[^A-Z0-9]/g, '') ||
-          curr.plate,
-        profile: nextProfile,
+        plate: curr.plate,
+        profile: {
+          ...nextProfile,
+          vehicle: {
+            ...nextProfile.vehicle,
+            plate: curr.plate,
+          },
+        },
       }))
     );
   };
@@ -692,7 +789,7 @@ export const GarageDashboard: React.FC<GarageDashboardProps> = ({
 
                   <dl
                     data-testid="garage-vehicle-specs"
-                    className="grid grid-cols-2 sm:grid-cols-5 gap-x-4 gap-y-2.5 text-xs"
+                    className="grid grid-cols-2 sm:grid-cols-6 gap-x-4 gap-y-2.5 text-xs"
                   >
                     {[
                       { label: 'Marca', value: activeVehicle.profile.vehicle.brand },
@@ -700,6 +797,15 @@ export const GarageDashboard: React.FC<GarageDashboardProps> = ({
                       { label: 'Línea', value: activeVehicle.meta.line },
                       { label: 'Año', value: activeVehicle.profile.vehicle.year ?? '' },
                       { label: 'Color', value: activeVehicle.meta.color },
+                      {
+                        label: 'Avalúo comercial',
+                        value:
+                          commercialValuation &&
+                          commercialValuation.marketValueCop !== null &&
+                          commercialValuation.marketValueCop > 0
+                            ? formatCop(commercialValuation.marketValueCop)
+                            : '',
+                      },
                     ].map((spec) => (
                       <div key={spec.label} className="min-w-0">
                         <dt className="text-[11px] text-slate-500 dark:text-slate-400">

@@ -1,13 +1,14 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import L from 'leaflet';
 import {
+  CalendarDays,
   Check,
   CloudRain,
   Crosshair,
   Droplets,
-  Info,
   Loader2,
   MapPin,
+  Megaphone,
   Minus,
   Navigation,
   Pause,
@@ -29,6 +30,7 @@ import {
   type LatLngPoint,
 } from '../utils/routeWeatherLogic';
 import { buildStationTooltipHtml, createStationLeafletIcon } from '../utils/sabMapMarkers';
+import { isMapCenterAligned, type MapCoord } from '../utils/mapCenterLogic';
 
 interface FullScreenWeatherMapProps {
   center: { latitude: number; longitude: number; locality: string; city: string; isGps?: boolean };
@@ -38,11 +40,17 @@ interface FullScreenWeatherMapProps {
   favorites?: FavoriteLocation[];
   theme: 'light' | 'dark';
   radarBarOpen: boolean;
+  forecastOpen?: boolean;
+  reportOpen?: boolean;
   topOffsetForBanner?: boolean;
+  onToggleRadarBar: () => void;
   onCloseRadarBar: () => void;
+  onOpenForecast: () => void;
+  onOpenReport: () => void;
   onRefreshRadar: () => void;
   onSelectStation: (station: WeatherStation) => void;
   onRouteActiveChange?: (active: boolean) => void;
+  searchRightSlot?: React.ReactNode;
 }
 
 interface FallbackDestination {
@@ -61,17 +69,6 @@ interface FallbackRouteResult {
   hasActiveRain: boolean;
 }
 
-const DROPLET_LEGEND_PATH =
-  'M12 2.5C12 2.5 4.75 10.7 4.75 15.25a7.25 7.25 0 0 0 14.5 0C19.25 10.7 12 2.5 12 2.5Z';
-
-const SAB_LEGEND_ITEMS = [
-  { label: 'Sin lluvias (0.0)', color: '#9CA3AF', stroke: '#374151' },
-  { label: 'Bajos (0–10 mm)', color: '#38BDF8', stroke: '#0284C7' },
-  { label: 'Moderados (10.1–30 mm)', color: '#84CC16', stroke: '#3F6212' },
-  { label: 'Altos (30.1–50 mm)', color: '#F97316', stroke: '#9A3412' },
-  { label: 'Muy altos (>50.1 mm)', color: '#9333EA', stroke: '#581C87' },
-];
-
 export const FullScreenWeatherMap: React.FC<FullScreenWeatherMapProps> = ({
   center,
   stations,
@@ -80,11 +77,17 @@ export const FullScreenWeatherMap: React.FC<FullScreenWeatherMapProps> = ({
   favorites = [],
   theme,
   radarBarOpen,
+  forecastOpen = false,
+  reportOpen = false,
   topOffsetForBanner = false,
+  onToggleRadarBar,
   onCloseRadarBar,
+  onOpenForecast,
+  onOpenReport,
   onRefreshRadar,
   onSelectStation,
   onRouteActiveChange,
+  searchRightSlot,
 }) => {
   const mapContainerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<L.Map | null>(null);
@@ -103,7 +106,9 @@ export const FullScreenWeatherMap: React.FC<FullScreenWeatherMapProps> = ({
   const [radarOpacity, setRadarOpacity] = useState(0.68);
   const [frameIndex, setFrameIndex] = useState(0);
   const [isPlaying, setIsPlaying] = useState(false);
-  const [showLegend, setShowLegend] = useState(false);
+  const [isMapCentered, setIsMapCentered] = useState(true);
+  const suppressOffCenterUntilRef = useRef(0);
+  const activeCenterTargetRef = useRef<MapCoord>({ lat: 4.635, lng: -74.085 });
 
   // Clean destination search & OSRM rain-aware route state
   const [searchQuery, setSearchQuery] = useState('');
@@ -301,7 +306,27 @@ export const FullScreenWeatherMap: React.FC<FullScreenWeatherMapProps> = ({
     routeLayerRef.current = L.layerGroup().addTo(map);
     mapRef.current = map;
 
+    const evaluateCentered = () => {
+      if (Date.now() < suppressOffCenterUntilRef.current) return;
+      const c = map.getCenter();
+      const z = map.getZoom();
+      setIsMapCentered(
+        isMapCenterAligned({ lat: c.lat, lng: c.lng }, activeCenterTargetRef.current, z)
+      );
+    };
+
+    const handleDragStart = () => {
+      suppressOffCenterUntilRef.current = 0;
+    };
+
+    map.on('dragstart', handleDragStart);
+    map.on('move', evaluateCentered);
+    map.on('moveend', evaluateCentered);
+
     return () => {
+      map.off('dragstart', handleDragStart);
+      map.off('move', evaluateCentered);
+      map.off('moveend', evaluateCentered);
       map.remove();
       mapRef.current = null;
       baseLayerRef.current = null;
@@ -321,12 +346,17 @@ export const FullScreenWeatherMap: React.FC<FullScreenWeatherMapProps> = ({
     const key = `${center.city}:${center.locality}:${center.latitude.toFixed(3)}:${center.longitude.toFixed(3)}`;
     if (lastCityRef.current === key) return;
     lastCityRef.current = key;
+    suppressOffCenterUntilRef.current = Date.now() + 900;
+    setIsMapCentered(true);
 
     if (center.isGps) {
+      activeCenterTargetRef.current = { lat: center.latitude, lng: center.longitude };
       map.setView([center.latitude, center.longitude], 14, { animate: true });
     } else if (isBogota) {
+      activeCenterTargetRef.current = { lat: 4.635, lng: -74.085 };
       map.setView([4.635, -74.085], 12, { animate: true });
     } else {
+      activeCenterTargetRef.current = { lat: center.latitude, lng: center.longitude };
       map.setView([center.latitude, center.longitude], 12, { animate: true });
     }
   }, [center.latitude, center.longitude, center.city, center.locality, center.isGps, isBogota, destination]);
@@ -514,9 +544,16 @@ export const FullScreenWeatherMap: React.FC<FullScreenWeatherMapProps> = ({
   const handleRecenter = () => {
     const map = mapRef.current;
     if (!map) return;
-    if (isBogota) {
+    suppressOffCenterUntilRef.current = Date.now() + 900;
+    setIsMapCentered(true);
+    if (center.isGps) {
+      activeCenterTargetRef.current = { lat: center.latitude, lng: center.longitude };
+      map.setView([center.latitude, center.longitude], 14, { animate: true });
+    } else if (isBogota) {
+      activeCenterTargetRef.current = { lat: 4.635, lng: -74.085 };
       map.setView([4.635, -74.085], 12, { animate: true });
     } else {
+      activeCenterTargetRef.current = { lat: center.latitude, lng: center.longitude };
       map.setView([center.latitude, center.longitude], 12, { animate: true });
     }
   };
@@ -530,13 +567,13 @@ export const FullScreenWeatherMap: React.FC<FullScreenWeatherMapProps> = ({
         aria-label="Mapa en vivo de lluvia y estaciones de No me lavo"
       />
 
-      {/* Top-Center Liquid Glass "¿A dónde vas?" Search Bar */}
+      {/* Top-Center Liquid Glass "¿A dónde vas?" Search Bar + Circular Weather Button Below Right */}
       <div
         className={`fixed ${
           topOffsetForBanner ? 'safe-search-top-banner' : 'safe-search-top'
-        } left-3.5 right-3.5 sm:left-1/2 lg:left-[calc(50%+122px)] sm:-translate-x-1/2 sm:right-auto sm:w-[320px] md:w-[375px] z-[1100] pointer-events-none transition-all`}
+        } left-3.5 right-3.5 sm:left-1/2 lg:left-[calc(50%+122px)] sm:-translate-x-1/2 sm:right-auto sm:w-[340px] md:w-[395px] z-[1100] pointer-events-none transition-all flex flex-col items-end gap-2`}
       >
-        <div className="pointer-events-auto relative">
+        <div className="pointer-events-auto relative w-full z-20">
           <div className="h-11 rounded-full liquid-glass px-3.5 flex items-center gap-2.5">
             <Search className="w-4 h-4 text-slate-500 dark:text-slate-300 shrink-0" />
             <input
@@ -603,6 +640,7 @@ export const FullScreenWeatherMap: React.FC<FullScreenWeatherMapProps> = ({
             </div>
           )}
         </div>
+        {searchRightSlot}
       </div>
 
       {/* Bottom Route Summary Card when a destination is selected */}
@@ -661,7 +699,56 @@ export const FullScreenWeatherMap: React.FC<FullScreenWeatherMapProps> = ({
 
       {/* Minimal Floating Circular & Capsule Liquid Glass Controls (Right Edge) */}
       <div className="fixed right-3.5 sm:right-4 safe-controls-bottom z-[1100] flex flex-col items-center gap-2.5">
-        <div className="flex flex-col rounded-full liquid-glass overflow-hidden">
+        <button
+          type="button"
+          data-testid="map-forecast-btn"
+          onClick={onOpenForecast}
+          aria-pressed={forecastOpen}
+          aria-label="Ver pronóstico del clima"
+          title="Pronóstico"
+          className={`w-11 h-11 rounded-full flex items-center justify-center transition-all ${
+            forecastOpen
+              ? 'bg-[#B5ED33] text-[#1D2215] shadow-[0_6px_18px_rgba(181,237,51,0.42)]'
+              : 'liquid-glass liquid-glass-interactive text-slate-800 dark:text-slate-100'
+          }`}
+        >
+          <CalendarDays className="w-4 h-4" />
+        </button>
+
+        <button
+          type="button"
+          data-testid="map-report-btn"
+          onClick={onOpenReport}
+          aria-pressed={reportOpen}
+          aria-label="Reportar incidente o lluvia en el mapa"
+          title="Reportar"
+          className={`w-11 h-11 rounded-full flex items-center justify-center transition-all ${
+            reportOpen
+              ? 'bg-[#B5ED33] text-[#1D2215] shadow-[0_6px_18px_rgba(181,237,51,0.42)]'
+              : 'liquid-glass liquid-glass-interactive text-slate-800 dark:text-slate-100'
+          }`}
+        >
+          <Megaphone className="w-4 h-4" />
+        </button>
+
+        <button
+          type="button"
+          data-testid="map-radar-layers-btn"
+          onClick={onToggleRadarBar}
+          aria-pressed={radarBarOpen}
+          aria-expanded={radarBarOpen}
+          aria-label={radarBarOpen ? 'Cerrar capas de radar y estaciones' : 'Abrir capas de radar y estaciones'}
+          title="Capas del mapa (Radar y Estaciones)"
+          className={`w-11 h-11 rounded-full flex items-center justify-center transition-all ${
+            radarBarOpen
+              ? 'bg-[#B5ED33] text-[#1D2215] shadow-[0_6px_18px_rgba(181,237,51,0.42)]'
+              : 'liquid-glass liquid-glass-interactive text-slate-800 dark:text-slate-100'
+          }`}
+        >
+          <Radar className="w-4 h-4" />
+        </button>
+
+        <div className="hidden md:flex flex-col rounded-full liquid-glass overflow-hidden">
           <button
             type="button"
             onClick={() => mapRef.current?.zoomIn()}
@@ -679,9 +766,21 @@ export const FullScreenWeatherMap: React.FC<FullScreenWeatherMapProps> = ({
             <Minus className="w-4 h-4" />
           </button>
         </div>
+      </div>
 
+      {/* Bottom-Left Auto-Hiding Recenter Button (appears only when map is panned away from center) */}
+      <div
+        className={`fixed left-3.5 sm:left-4 lg:left-[260px] safe-controls-bottom z-[1100] transition-all duration-200 ease-out ${
+          !isMapCentered && !destination
+            ? 'visible opacity-100 scale-100 translate-y-0 pointer-events-auto'
+            : 'invisible opacity-0 scale-90 translate-y-1 pointer-events-none'
+        }`}
+      >
         <button
           type="button"
+          data-testid="map-recenter-btn"
+          aria-hidden={isMapCentered || Boolean(destination)}
+          tabIndex={isMapCentered || Boolean(destination) ? -1 : 0}
           onClick={handleRecenter}
           aria-label={isBogota ? 'Centrar en toda Bogotá' : 'Centrar en mi ubicación'}
           title={isBogota ? 'Ver toda Bogotá' : 'Centrar'}
@@ -691,93 +790,12 @@ export const FullScreenWeatherMap: React.FC<FullScreenWeatherMapProps> = ({
         </button>
       </div>
 
-      {/* Collapsible SAB Legend Button & Card (Bottom-Left) */}
-      {!destination && (
-        <div className="fixed left-3.5 sm:left-4 lg:left-[260px] safe-controls-bottom z-[1100] flex flex-col items-start gap-2">
-          {showLegend && (
-            <div className="w-56 rounded-3xl liquid-glass p-3.5 text-xs space-y-2.5">
-              <div className="flex items-center justify-between gap-2">
-                <p className="font-bold text-slate-900 dark:text-white font-display">
-                  Lluvia hoy (SAB)
-                </p>
-                <button
-                  type="button"
-                  onClick={() => setShowLegend(false)}
-                  aria-label="Cerrar leyenda"
-                  className="w-7 h-7 flex items-center justify-center rounded-full liquid-glass-chip text-slate-600 dark:text-slate-200"
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
-              </div>
-              <div className="space-y-1.5">
-                {SAB_LEGEND_ITEMS.map((item, idx) => (
-                  <div key={item.label} className="flex items-center gap-2 text-slate-700 dark:text-slate-200">
-                    {idx === 0 ? (
-                      <span
-                        className="w-3 h-3 rounded-full border border-white dark:border-slate-800 shrink-0 shadow-xs"
-                        style={{ backgroundColor: '#9CA3AF' }}
-                        aria-hidden="true"
-                      />
-                    ) : (
-                      <svg viewBox="0 0 24 24" className="w-4 h-4 shrink-0" aria-hidden="true">
-                        <path
-                          d={DROPLET_LEGEND_PATH}
-                          fill={item.color}
-                          stroke={item.stroke}
-                          strokeWidth="1.6"
-                          strokeLinejoin="round"
-                        />
-                        <ellipse
-                          cx="9.4"
-                          cy="14.2"
-                          rx="1.6"
-                          ry="2.6"
-                          fill="#FFFFFF"
-                          opacity="0.48"
-                          transform="rotate(-20 9.4 14.2)"
-                        />
-                      </svg>
-                    )}
-                    <span className="text-[11px] leading-tight">{item.label}</span>
-                  </div>
-                ))}
-              </div>
-              <div className="pt-2 border-t border-slate-900/10 dark:border-white/12 space-y-1">
-                <p className="text-[11px] font-medium text-slate-600 dark:text-slate-300">
-                  Radar IDIGER (dBZ)
-                </p>
-                <div
-                  className="h-2 rounded-full"
-                  style={{
-                    background:
-                      'linear-gradient(90deg, #38bdf8 0%, #22c55e 35%, #facc15 65%, #f97316 82%, #dc2626 100%)',
-                  }}
-                />
-                <div className="flex justify-between text-[10px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
-                  <span>Débil</span>
-                  <span>Moderada</span>
-                  <span>Fuerte</span>
-                </div>
-              </div>
-            </div>
-          )}
-
-          <button
-            type="button"
-            onClick={() => setShowLegend((v) => !v)}
-            aria-expanded={showLegend}
-            aria-label="Ver escala de colores de lluvia"
-            className="h-10 px-4 rounded-full liquid-glass liquid-glass-interactive inline-flex items-center gap-2 text-xs font-semibold text-slate-800 dark:text-slate-100"
-          >
-            <Info className="w-4 h-4 text-sky-500 dark:text-sky-400 shrink-0" />
-            <span>Escala</span>
-          </button>
-        </div>
-      )}
-
-      {/* Liquid Glass "Capas del mapa" Floating Card (toggled via Dock -> Radar) */}
+      {/* Liquid Glass "Capas del mapa" Floating Card (toggled from Bottom-Right Radar button) */}
       {radarBarOpen && !destination && (
-        <div className="fixed bottom-[86px] sm:bottom-[92px] left-1/2 -translate-x-1/2 z-[1100] w-[calc(100%-24px)] max-w-[390px] rounded-[28px] liquid-glass-sheet p-4 space-y-3.5">
+        <div
+          data-testid="map-layers-panel"
+          className="fixed bottom-[86px] sm:bottom-[92px] left-1/2 -translate-x-1/2 z-[1100] w-[calc(100%-24px)] max-w-[390px] rounded-[28px] liquid-glass-sheet p-4 space-y-3.5"
+        >
           <div className="flex items-center justify-between gap-2">
             <h3 className="text-[15px] font-bold text-slate-900 dark:text-white font-display tracking-tight">
               Capas del mapa

@@ -1,10 +1,12 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Bike,
+  Camera,
   Car,
   Check,
   ExternalLink,
   Plus,
+  RotateCcw,
   Trash2,
   X,
 } from 'lucide-react';
@@ -25,6 +27,12 @@ import {
   getTodayIsoDate,
   type VehicleType,
 } from '../../utils/vehicleLogic';
+import {
+  describeVehicleImageSource,
+  isUserProvidedVehiclePhoto,
+} from '../../utils/vehicleSideImageLogic';
+import { useFirebaseAuth } from '../../contexts/FirebaseAuthContext';
+import { optimizeImageToTransparentWebP } from '../../services/troppaStorageService';
 import { ColombianPlateBadge } from './ColombianPlateBadge';
 
 export type ObligationEditorSection =
@@ -50,14 +58,29 @@ export const ObligationEditorModal: React.FC<ObligationEditorModalProps> = ({
   onClose,
   onSaveVehicle,
 }) => {
+  const {
+    user: firebaseUser,
+    replaceVehicleWithUserPhoto,
+    clearUserVehiclePhoto,
+  } = useFirebaseAuth();
+  const photoInputRef = useRef<HTMLInputElement | null>(null);
+  const [photoUploading, setPhotoUploading] = useState(false);
+  const [photoFeedback, setPhotoFeedback] = useState<string | null>(null);
+  const [photoError, setPhotoError] = useState<string | null>(null);
+
   // Specs state
   const [type, setType] = useState<VehicleType>('carro');
   const [brand, setBrand] = useState('');
   const [model, setModel] = useState('');
   const [line, setLine] = useState('');
+  const [version, setVersion] = useState('');
+  const [generation, setGeneration] = useState('');
   const [year, setYear] = useState('');
   const [color, setColor] = useState('');
   const [displacementCc, setDisplacementCc] = useState('');
+  const [vehicleClassLabel, setVehicleClassLabel] = useState('');
+  const [bodywork, setBodywork] = useState('');
+  const [fuelType, setFuelType] = useState('');
   const [city, setCity] = useState<ColombianCityCode>('bogota');
   const [serviceType, setServiceType] = useState<'particular' | 'publico'>('particular');
   const [powertrain, setPowertrain] = useState<'combustion' | 'hibrido' | 'electrico'>('combustion');
@@ -99,9 +122,14 @@ export const ObligationEditorModal: React.FC<ObligationEditorModalProps> = ({
     setBrand(vehicle.profile.vehicle.brand);
     setModel(vehicle.profile.vehicle.model);
     setLine(vehicle.meta.line);
+    setVersion(vehicle.meta.version ?? '');
+    setGeneration(vehicle.meta.generation ?? '');
     setYear(vehicle.profile.vehicle.year ?? '');
     setColor(vehicle.meta.color);
     setDisplacementCc(vehicle.profile.vehicle.displacementCc);
+    setVehicleClassLabel(vehicle.meta.vehicleClassLabel ?? '');
+    setBodywork(vehicle.meta.bodywork ?? '');
+    setFuelType(vehicle.meta.fuelType ?? '');
     setCity(vehicle.meta.city);
     setServiceType(vehicle.meta.serviceType);
     setPowertrain(vehicle.meta.powertrain ?? 'combustion');
@@ -136,6 +164,8 @@ export const ObligationEditorModal: React.FC<ObligationEditorModalProps> = ({
     );
     setRemNotes('');
     setRemError(null);
+    setPhotoFeedback(null);
+    setPhotoError(null);
   }, [open, section, vehicle]);
 
   if (!open || !section || !vehicle) return null;
@@ -190,8 +220,16 @@ export const ObligationEditorModal: React.FC<ObligationEditorModalProps> = ({
   const handleSaveSpecs = (e: React.FormEvent) => {
     e.preventDefault();
     const hasSpecs = Boolean(
-      brand.trim() || model.trim() || line.trim() || year.trim() || color.trim()
+      brand.trim() ||
+        model.trim() ||
+        line.trim() ||
+        year.trim() ||
+        color.trim() ||
+        bodywork.trim() ||
+        fuelType.trim()
     );
+    const resolvedLine = line.trim() || model.trim();
+    const resolvedModel = model.trim() || line.trim();
     onSaveVehicle({
       ...vehicle,
       profile: {
@@ -200,15 +238,20 @@ export const ObligationEditorModal: React.FC<ObligationEditorModalProps> = ({
           ...vehicle.profile.vehicle,
           type,
           brand: brand.trim(),
-          model: model.trim(),
+          model: resolvedModel,
           year: year.trim().replace(/[^0-9]/g, '').slice(0, 4),
           displacementCc: displacementCc.trim().replace(/[^0-9]/g, ''),
         },
       },
       meta: {
         ...vehicle.meta,
-        line: line.trim(),
+        line: resolvedLine,
+        version: version.trim() || undefined,
+        generation: generation.trim() || undefined,
         color: color.trim(),
+        vehicleClassLabel: vehicleClassLabel.trim() || vehicle.meta.vehicleClassLabel,
+        bodywork: bodywork.trim(),
+        fuelType: fuelType.trim(),
         city,
         serviceType,
         powertrain,
@@ -217,6 +260,118 @@ export const ObligationEditorModal: React.FC<ObligationEditorModalProps> = ({
       },
     });
     onClose();
+  };
+
+  const imageAttribution = describeVehicleImageSource(vehicle.meta.sideImageSource);
+  const hasUserRealPhoto = isUserProvidedVehiclePhoto(
+    vehicle.meta.sideImageSource,
+    vehicle.meta.sideImageStoragePath
+  );
+
+  const handleUploadUserVehiclePhoto = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (!/^image\/(png|jpeg|jpg|webp)$/i.test(file.type)) {
+      setPhotoError('Selecciona una imagen válida en formato PNG, JPG o WebP.');
+      return;
+    }
+    if (file.size > 10 * 1024 * 1024) {
+      setPhotoError('La fotografía no debe superar los 10 MB.');
+      return;
+    }
+
+    setPhotoUploading(true);
+    setPhotoError(null);
+    setPhotoFeedback(null);
+
+    try {
+      const nowIso = new Date().toISOString();
+      if (firebaseUser) {
+        const uploaded = await replaceVehicleWithUserPhoto({
+          vehicleId: vehicle.id,
+          plate: vehicle.plate,
+          file,
+          fileName: file.name,
+          removeBackground: true,
+          vehicleColorHint: vehicle.meta.color,
+        });
+        if (!uploaded) {
+          throw new Error('No se pudo subir la fotografía en este momento.');
+        }
+        onSaveVehicle({
+          ...vehicle,
+          meta: {
+            ...vehicle.meta,
+            sideImageStoragePath: uploaded.storagePath,
+            sideImageUrl: null,
+            sideImageSource: 'user_photo',
+            imageCreatedAt: nowIso,
+            imageVerificationStatus: 'user_confirmed',
+            imageIsRepresentative: false,
+          },
+        });
+      } else {
+        const optimized = await optimizeImageToTransparentWebP(file, {
+          removeBackground: true,
+          maxDimension: 960,
+          quality: 0.88,
+        });
+        const dataUrl = await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(String(reader.result ?? ''));
+          reader.onerror = () => reject(new Error('No se pudo procesar la fotografía.'));
+          reader.readAsDataURL(optimized.blob);
+        });
+        onSaveVehicle({
+          ...vehicle,
+          meta: {
+            ...vehicle.meta,
+            sideImageStoragePath: null,
+            sideImageUrl: dataUrl,
+            sideImageSource: 'user_photo',
+            imageCreatedAt: nowIso,
+            imageVerificationStatus: 'user_confirmed',
+            imageIsRepresentative: false,
+          },
+        });
+      }
+      setPhotoFeedback('Fotografía real optimizada con fondo transparente y guardada correctamente.');
+    } catch (err) {
+      setPhotoError(
+        err instanceof Error ? err.message : 'No se pudo guardar tu fotografía.'
+      );
+    } finally {
+      setPhotoUploading(false);
+    }
+  };
+
+  const handleRestoreAutomaticImage = async () => {
+    setPhotoUploading(true);
+    setPhotoError(null);
+    setPhotoFeedback(null);
+    try {
+      if (firebaseUser) {
+        await clearUserVehiclePhoto({ vehicleId: vehicle.id });
+      }
+      onSaveVehicle({
+        ...vehicle,
+        meta: {
+          ...vehicle.meta,
+          sideImageStoragePath: null,
+          sideImageUrl: null,
+          sideImageSource: 'generic_silhouette',
+          imageCreatedAt: null,
+          imageVerificationStatus: 'pending',
+          imageIsRepresentative: true,
+        },
+      });
+      setPhotoFeedback('Imagen automática restablecida para este vehículo.');
+    } catch {
+      setPhotoError('No se pudo restablecer la imagen automática.');
+    } finally {
+      setPhotoUploading(false);
+    }
   };
 
   const handleSaveSoat = (e: React.FormEvent) => {
@@ -474,33 +629,49 @@ export const ObligationEditorModal: React.FC<ObligationEditorModalProps> = ({
                 </div>
                 <div>
                   <label htmlFor="edit-model" className="block text-[11px] font-semibold text-slate-700 dark:text-slate-200 mb-1">
-                    Modelo
+                    Línea / referencia comercial
                   </label>
                   <input
                     id="edit-model"
                     type="text"
-                    value={model}
-                    onChange={(e) => setModel(e.target.value)}
-                    placeholder="Ej. Mazda 3, MT-03"
+                    value={model || line}
+                    onChange={(e) => {
+                      setModel(e.target.value);
+                      setLine(e.target.value);
+                    }}
+                    placeholder="Ej. Mazda 3, MT-03, Corolla"
                     className="w-full h-10 px-3 rounded-xl liquid-glass-input text-sm text-slate-900 dark:text-white outline-none"
                   />
                 </div>
                 <div>
-                  <label htmlFor="edit-line" className="block text-[11px] font-semibold text-slate-700 dark:text-slate-200 mb-1">
-                    Línea / Versión
+                  <label htmlFor="edit-version" className="block text-[11px] font-semibold text-slate-700 dark:text-slate-200 mb-1">
+                    Versión
                   </label>
                   <input
-                    id="edit-line"
+                    id="edit-version"
                     type="text"
-                    value={line}
-                    onChange={(e) => setLine(e.target.value)}
-                    placeholder="Ej. Grand Touring, ABS FI"
+                    value={version}
+                    onChange={(e) => setVersion(e.target.value)}
+                    placeholder="Ej. XEI, Grand Touring, ABS FI"
+                    className="w-full h-10 px-3 rounded-xl liquid-glass-input text-sm text-slate-900 dark:text-white outline-none"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="edit-generation" className="block text-[11px] font-semibold text-slate-700 dark:text-slate-200 mb-1">
+                    Generación (opcional)
+                  </label>
+                  <input
+                    id="edit-generation"
+                    type="text"
+                    value={generation}
+                    onChange={(e) => setGeneration(e.target.value)}
+                    placeholder="Ej. 2nd Gen, 4th Gen (BP)"
                     className="w-full h-10 px-3 rounded-xl liquid-glass-input text-sm text-slate-900 dark:text-white outline-none"
                   />
                 </div>
                 <div>
                   <label htmlFor="edit-year" className="block text-[11px] font-semibold text-slate-700 dark:text-slate-200 mb-1">
-                    Año
+                    Año del modelo
                   </label>
                   <input
                     id="edit-year"
@@ -576,7 +747,57 @@ export const ObligationEditorModal: React.FC<ObligationEditorModalProps> = ({
                     <option value="publico">Público (Placa blanca)</option>
                   </select>
                 </div>
-                <div className="sm:col-span-2">
+                <div>
+                  <label htmlFor="edit-class" className="block text-[11px] font-semibold text-slate-700 dark:text-slate-200 mb-1">
+                    Clase de vehículo
+                  </label>
+                  <input
+                    id="edit-class"
+                    type="text"
+                    value={vehicleClassLabel}
+                    onChange={(e) => setVehicleClassLabel(e.target.value)}
+                    placeholder={type === 'moto' ? 'Ej. Motocicleta' : 'Ej. Automóvil, Camioneta'}
+                    className="w-full h-10 px-3 rounded-xl liquid-glass-input text-sm text-slate-900 dark:text-white outline-none"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="edit-bodywork" className="block text-[11px] font-semibold text-slate-700 dark:text-slate-200 mb-1">
+                    Carrocería
+                  </label>
+                  <input
+                    id="edit-bodywork"
+                    type="text"
+                    value={bodywork}
+                    onChange={(e) => setBodywork(e.target.value)}
+                    placeholder={type === 'moto' ? 'Ej. Naked, Scooter, Turismo' : 'Ej. Sedán, Hatchback, SUV'}
+                    className="w-full h-10 px-3 rounded-xl liquid-glass-input text-sm text-slate-900 dark:text-white outline-none"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="edit-fuel" className="block text-[11px] font-semibold text-slate-700 dark:text-slate-200 mb-1">
+                    Combustible
+                  </label>
+                  <select
+                    id="edit-fuel"
+                    value={fuelType}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setFuelType(val);
+                      if (val === 'Eléctrico') setPowertrain('electrico');
+                      else if (val === 'Híbrido') setPowertrain('hibrido');
+                      else if (val) setPowertrain('combustion');
+                    }}
+                    className="w-full h-10 px-3 rounded-xl liquid-glass-input text-sm text-slate-900 dark:text-white outline-none"
+                  >
+                    <option value="">Seleccionar combustible</option>
+                    <option value="Gasolina">Gasolina</option>
+                    <option value="Diésel">Diésel</option>
+                    <option value="Híbrido">Híbrido</option>
+                    <option value="Eléctrico">Eléctrico</option>
+                    <option value="Gasolina / Gas">Gasolina / Gas (GNV)</option>
+                  </select>
+                </div>
+                <div>
                   <label htmlFor="edit-powertrain" className="block text-[11px] font-semibold text-slate-700 dark:text-slate-200 mb-1">
                     Tecnología / Motorización (Pico y Placa)
                   </label>
@@ -597,6 +818,70 @@ export const ObligationEditorModal: React.FC<ObligationEditorModalProps> = ({
                     <option value="electrico">100% Eléctrico</option>
                   </select>
                 </div>
+              </div>
+
+              {/* Vehicle image attribution + owner photo replacement (Priority 1) */}
+              <div className="rounded-2xl liquid-glass-tile p-3.5 space-y-2.5">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="text-[11px] font-bold text-slate-900 dark:text-white">
+                      Imagen del vehículo · {imageAttribution.label}
+                    </p>
+                    <p className="text-[11px] text-slate-600 dark:text-slate-300/85 leading-snug mt-0.5">
+                      {imageAttribution.notice}
+                    </p>
+                  </div>
+                </div>
+
+                <input
+                  ref={photoInputRef}
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp"
+                  onChange={handleUploadUserVehiclePhoto}
+                  className="hidden"
+                  aria-label="Subir fotografía real del vehículo"
+                />
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    data-testid="upload-user-vehicle-photo-btn"
+                    disabled={photoUploading}
+                    onClick={() => photoInputRef.current?.click()}
+                    className="min-h-[38px] px-3.5 rounded-full liquid-glass-chip text-xs font-semibold text-slate-900 dark:text-white inline-flex items-center gap-1.5 disabled:opacity-60"
+                  >
+                    <Camera className="w-3.5 h-3.5" />
+                    {photoUploading
+                      ? 'Optimizando WebP...'
+                      : hasUserRealPhoto
+                        ? 'Cambiar foto propia'
+                        : 'Subir foto propia'}
+                  </button>
+
+                  {hasUserRealPhoto && (
+                    <button
+                      type="button"
+                      data-testid="restore-auto-vehicle-image-btn"
+                      disabled={photoUploading}
+                      onClick={handleRestoreAutomaticImage}
+                      className="min-h-[38px] px-3.5 rounded-full liquid-glass-chip text-xs font-semibold text-slate-600 dark:text-slate-300 inline-flex items-center gap-1.5 disabled:opacity-60"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      Usar imagen automática
+                    </button>
+                  )}
+                </div>
+
+                {photoFeedback && (
+                  <p className="text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
+                    {photoFeedback}
+                  </p>
+                )}
+                {photoError && (
+                  <p role="alert" className="text-[11px] font-medium text-rose-600 dark:text-rose-400">
+                    {photoError}
+                  </p>
+                )}
               </div>
 
               <button

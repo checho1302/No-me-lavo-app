@@ -54,6 +54,13 @@ import {
   hashOwnerDocument,
   type SanitizedAuditEntry,
 } from './vehicleSecurity.ts';
+import {
+  isPlacApiConfigured,
+  PLACAPI_PORTAL_URL,
+  queryPlacApiFull,
+  type PlacApiQueryResult,
+} from './placapiProvider.ts';
+import { isVerifikConfigured, VERIFIK_DOCS_URL } from './verifikProvider.ts';
 
 const DATA_DIR = path.resolve(process.cwd(), '.nomelavo-data');
 const LOOKUP_STORE_PATH = path.resolve(DATA_DIR, 'vehicle-lookup-store.json');
@@ -230,41 +237,64 @@ async function queryRuntAdapter(input: {
   docType: ColombianDocumentType;
   vehicleCategory: IntegralVehicleCategory;
   existing?: RuntVehicleData;
+  placApi?: PlacApiQueryResult | null;
 }): Promise<{ data: RuntVehicleData; report: ProviderAdapterReport }> {
   const checkedAt = new Date().toISOString();
   const catDef =
     INTEGRAL_VEHICLE_CATEGORIES.find((c) => c.id === input.vehicleCategory) ??
     INTEGRAL_VEHICLE_CATEGORIES[0];
 
-  const probe = await fetchAuthorizedAdapterJson('RUNT_VEHICLE_API_URL', 'RUNT_VEHICLE_API_KEY', {
-    placa: input.plate,
-    tipoDocumento: input.docType,
-  });
+  const useDirectRunt = isAdapterConfigured('RUNT_VEHICLE_API_URL', 'RUNT_VEHICLE_API_KEY');
+  const placRunt = input.placApi?.data?.hasRuntData ? input.placApi.data.runt : null;
+  const probe =
+    !useDirectRunt && input.placApi?.configured
+      ? {
+          status: input.placApi.status,
+          latencyMs: input.placApi.latencyMs,
+          data: null,
+          note: input.placApi.note,
+        }
+      : await fetchAuthorizedAdapterJson('RUNT_VEHICLE_API_URL', 'RUNT_VEHICLE_API_KEY', {
+          placa: input.plate,
+          tipoDocumento: input.docType,
+        });
 
   const existing = input.existing;
   const upstream = probe.data;
 
   const brand =
-    (typeof upstream?.marca === 'string' && upstream.marca.trim()) || existing?.brand || null;
+    (typeof upstream?.marca === 'string' && upstream.marca.trim()) ||
+    placRunt?.brand ||
+    existing?.brand ||
+    null;
   const line =
-    (typeof upstream?.linea === 'string' && upstream.linea.trim()) || existing?.line || null;
+    (typeof upstream?.linea === 'string' && upstream.linea.trim()) ||
+    placRunt?.line ||
+    existing?.line ||
+    null;
   const modelYear =
     (typeof upstream?.modelo === 'string' && upstream.modelo.trim()) ||
     (typeof upstream?.modelo === 'number' ? String(upstream.modelo) : null) ||
+    placRunt?.modelYear ||
     existing?.modelYear ||
     null;
   const color =
-    (typeof upstream?.color === 'string' && upstream.color.trim()) || existing?.color || null;
+    (typeof upstream?.color === 'string' && upstream.color.trim()) ||
+    placRunt?.color ||
+    existing?.color ||
+    null;
   const bodyType =
     (typeof upstream?.carroceria === 'string' && upstream.carroceria.trim()) ||
+    placRunt?.bodyType ||
     existing?.bodyType ||
     null;
   const displacementCc =
     typeof upstream?.cilindraje === 'number' && Number.isFinite(upstream.cilindraje)
       ? Math.round(upstream.cilindraje)
-      : existing?.displacementCc ?? null;
+      : placRunt?.displacementCc ?? existing?.displacementCc ?? null;
   const fuelType =
     (typeof upstream?.combustible === 'string' && upstream.combustible.trim()) ||
+    placRunt?.fuelType ||
     existing?.fuelType ||
     (catDef.powertrain === 'electrico'
       ? 'Eléctrico (seleccionado)'
@@ -274,23 +304,29 @@ async function queryRuntAdapter(input: {
 
   const maskedEngine =
     maskSensitiveVehicleIdentifier(typeof upstream?.numeroMotor === 'string' ? upstream.numeroMotor : null) ??
+    placRunt?.maskedEngineNumber ??
     existing?.maskedEngineNumber ??
     null;
   const maskedChassis =
     maskSensitiveVehicleIdentifier(typeof upstream?.numeroChasis === 'string' ? upstream.numeroChasis : null) ??
+    placRunt?.maskedChassisNumber ??
     existing?.maskedChassisNumber ??
     null;
   const maskedVin =
     maskSensitiveVehicleIdentifier(typeof upstream?.vin === 'string' ? upstream.vin : null) ??
+    placRunt?.maskedVin ??
     existing?.maskedVin ??
     null;
 
-  const hasVerifiedFields = Boolean(brand || modelYear || existing?.vehicleStatus);
+  const hasVerifiedFields = Boolean(brand || modelYear || placRunt?.vehicleStatus || existing?.vehicleStatus);
+  const usedPlacApi = Boolean(!useDirectRunt && input.placApi?.configured);
 
   const data: RuntVehicleData = {
     status: probe.status,
     tone: hasVerifiedFields ? 'green' : 'gray',
-    sourceName: 'RUNT · Registro Único Nacional de Tránsito',
+    sourceName: usedPlacApi
+      ? 'RUNT vía PlacAPI · Registro Único Nacional de Tránsito'
+      : 'RUNT · Registro Único Nacional de Tránsito',
     sourceUrl: RUNT_SOAT_PORTAL_URL,
     lastUpdatedAt: checkedAt,
     plate: input.plate,
@@ -300,10 +336,12 @@ async function queryRuntAdapter(input: {
     color,
     vehicleClass:
       (typeof upstream?.claseVehiculo === 'string' && upstream.claseVehiculo) ||
+      placRunt?.vehicleClass ||
       existing?.vehicleClass ||
       catDef.label,
     serviceType:
       (typeof upstream?.tipoServicio === 'string' && upstream.tipoServicio) ||
+      placRunt?.serviceType ||
       existing?.serviceType ||
       (catDef.serviceType === 'publico' ? 'Público / Comercial' : 'Particular'),
     bodyType,
@@ -314,49 +352,61 @@ async function queryRuntAdapter(input: {
     maskedVin,
     vehicleStatus:
       (typeof upstream?.estadoVehiculo === 'string' && upstream.estadoVehiculo) ||
+      placRunt?.vehicleStatus ||
       existing?.vehicleStatus ||
       null,
     initialRegistrationDate:
       (typeof upstream?.fechaMatricula === 'string' && upstream.fechaMatricula) ||
+      placRunt?.initialRegistrationDate ||
       existing?.initialRegistrationDate ||
       null,
     transitAuthority:
       (typeof upstream?.organismoTransito === 'string' && upstream.organismoTransito) ||
+      placRunt?.transitAuthority ||
       existing?.transitAuthority ||
       null,
     registrationInfo:
       (typeof upstream?.informacionMatricula === 'string' && upstream.informacionMatricula) ||
+      placRunt?.registrationInfo ||
       existing?.registrationInfo ||
       null,
     ownershipLimitations:
       (typeof upstream?.limitacionesPropiedad === 'string' && upstream.limitacionesPropiedad) ||
+      placRunt?.ownershipLimitations ||
       existing?.ownershipLimitations ||
       null,
     liensAndPledges:
       (typeof upstream?.gravamenesPrendas === 'string' && upstream.gravamenesPrendas) ||
+      placRunt?.liensAndPledges ||
       existing?.liensAndPledges ||
       null,
     technicalSummaryNote: hasVerifiedFields
-      ? 'Datos técnicos verificados y sincronizados con identificadores sensibles enmascarados.'
-      : 'La consulta automática API con RUNT requiere convenio con Concesión RUNT 2.0 y autorización de acceso. No evadimos captchas: consulta en RUNT Consulta Ciudadana y sincroniza aquí.',
+      ? usedPlacApi
+        ? 'Ficha técnica RUNT sincronizada en vivo vía PlacAPI con identificadores sensibles enmascarados.'
+        : 'Datos técnicos verificados y sincronizados con identificadores sensibles enmascarados.'
+      : usedPlacApi
+        ? probe.note
+        : 'La consulta automática API con RUNT requiere PLACAPI_API_KEY o convenio con Concesión RUNT 2.0. Consulta en RUNT Consulta Ciudadana y sincroniza aquí.',
   };
 
   return {
     data,
     report: {
       id: 'runt',
-      name: 'RUNT · Registro Único Nacional de Tránsito',
+      name: usedPlacApi
+        ? 'RUNT (vía PlacAPI)'
+        : 'RUNT · Registro Único Nacional de Tránsito',
       category: 'Ficha técnica, matrícula, SOAT y RTM',
       status: probe.status,
       operational: probe.status === 'configured',
-      sourceUrl: RUNT_SOAT_PORTAL_URL,
+      sourceUrl: usedPlacApi ? PLACAPI_PORTAL_URL : RUNT_SOAT_PORTAL_URL,
       lastCheckedAt: checkedAt,
       latencyMs: probe.latencyMs,
       message: probe.note,
       commercialRequirement:
-        'Convenio institucional o comercial autorizado con Concesión RUNT 2.0 S.A.S. (consulta por placa + documento con autorización del titular).',
+        'Llave PlacAPI (PLACAPI_API_KEY) o convenio institucional con Concesión RUNT 2.0 S.A.S.',
       technicalRequirement:
-        'Configurar RUNT_VEHICLE_API_URL y RUNT_VEHICLE_API_KEY (TLS mutuo/Bearer según contrato) en variables de servidor.',
+        'Configurar PLACAPI_API_KEY (integración unificada) o RUNT_VEHICLE_API_URL y RUNT_VEHICLE_API_KEY en el servidor.',
     },
   };
 }
@@ -368,6 +418,7 @@ async function querySoatAndInsurersAdapter(input: {
   vehicleCategory: IntegralVehicleCategory;
   leadDays: ReminderLeadDay[];
   existing?: SoatDossier;
+  placApi?: PlacApiQueryResult | null;
 }): Promise<{ data: SoatDossier; report: ProviderAdapterReport }> {
   const checkedAt = new Date().toISOString();
   const started = Date.now();
@@ -378,11 +429,22 @@ async function querySoatAndInsurersAdapter(input: {
     vehicleClass: input.vehicleCategory === 'camioneta' ? 'campero_camioneta' : undefined,
   });
 
-  const probe = await fetchAuthorizedAdapterJson('RUNT_SOAT_API_URL', 'RUNT_SOAT_API_KEY', {
-    placa: input.plate,
-  });
+  const useDirectSoat = isAdapterConfigured('RUNT_SOAT_API_URL', 'RUNT_SOAT_API_KEY');
+  const placSoat = input.placApi?.data?.hasSoatData ? input.placApi.data.soatCurrent : null;
+  const placSoatHistory = input.placApi?.data?.soatHistory ?? [];
+  const probe =
+    !useDirectSoat && input.placApi?.configured
+      ? {
+          status: input.placApi.status,
+          latencyMs: input.placApi.latencyMs,
+          data: null,
+          note: input.placApi.note,
+        }
+      : await fetchAuthorizedAdapterJson('RUNT_SOAT_API_URL', 'RUNT_SOAT_API_KEY', {
+          placa: input.plate,
+        });
 
-  const expiryDate = input.existing?.expiryDate ?? null;
+  const expiryDate = placSoat?.expiryDate ?? input.existing?.expiryDate ?? null;
   const classification = classifySoatState({
     expiryDate,
     verifiedByOfficialSource: Boolean(expiryDate),
@@ -399,19 +461,33 @@ async function querySoatAndInsurersAdapter(input: {
     }));
 
   const anyInsurerConfigured = soatInsurers.some((i) => i.integrationStatus === 'configured');
+  const usedPlacApi = Boolean(!useDirectSoat && input.placApi?.configured);
+
+  const history =
+    placSoatHistory.length > 0
+      ? placSoatHistory.map((item) => ({
+          policyNumber: item.policyNumber ?? 'Sin número',
+          insurerName: item.insurerName ?? 'Aseguradora RUNT',
+          validFrom: item.validFrom ?? item.issueDate ?? '',
+          expiryDate: item.expiryDate ?? '',
+          source: `PlacAPI · ${item.status}`,
+        }))
+      : (input.existing?.history ?? []);
 
   const data: SoatDossier = {
     status: probe.status,
     classification: classification.classification,
     classificationLabel: classification.label,
     tone: classification.tone,
-    sourceName: 'RUNT SOAT · Superfinanciera Colombia',
+    sourceName: usedPlacApi
+      ? 'RUNT SOAT vía PlacAPI · Superfinanciera Colombia'
+      : 'RUNT SOAT · Superfinanciera Colombia',
     sourceUrl: RUNT_SOAT_PORTAL_URL,
     lastUpdatedAt: checkedAt,
-    policyNumber: input.existing?.policyNumber ?? null,
-    insurerName: input.existing?.insurerName ?? null,
-    issueDate: input.existing?.issueDate ?? null,
-    validFrom: input.existing?.validFrom ?? null,
+    policyNumber: placSoat?.policyNumber ?? input.existing?.policyNumber ?? null,
+    insurerName: placSoat?.insurerName ?? input.existing?.insurerName ?? null,
+    issueDate: placSoat?.issueDate ?? input.existing?.issueDate ?? null,
+    validFrom: placSoat?.validFrom ?? input.existing?.validFrom ?? null,
     expiryDate,
     daysRemaining: classification.daysRemaining,
     renewalStatus:
@@ -424,7 +500,7 @@ async function querySoatAndInsurersAdapter(input: {
             : 'Pendiente de verificación oficial en RUNT',
     tariffCategoryLabel: tariff.categoryLabel,
     tariffNote: tariff.tariffNote,
-    history: input.existing?.history ?? [],
+    history,
     reminderSchedule: buildPlannedReminderSchedule(expiryDate, input.leadDays),
     authorizedInsurers: soatInsurers,
   };
@@ -442,11 +518,13 @@ async function querySoatAndInsurersAdapter(input: {
       latencyMs: Date.now() - started,
       message: anyInsurerConfigured
         ? 'Al menos una aseguradora autorizada configurada en servidor.'
-        : 'Clasificación tarifaria Superfinanciera operativa; emisión directa pendiente de convenio de intermediación con aseguradoras (SURA, Bolívar, Mundial, AXA Colpatria, Estado).',
+        : usedPlacApi
+          ? 'Consulta de vigencia SOAT activa vía PlacAPI; emisión directa pendiente de convenio comercial con aseguradoras.'
+          : 'Clasificación tarifaria Superfinanciera operativa; emisión directa pendiente de convenio de intermediación con aseguradoras (SURA, Bolívar, Mundial, AXA Colpatria, Estado).',
       commercialRequirement:
         'Acuerdo comercial de intermediación / agencia de seguros vigilada por Superfinanciera con cada aseguradora.',
       technicalRequirement:
-        'Configurar *_SOAT_API_URL y *_SOAT_API_KEY + RUNT_SOAT_API_URL/KEY en el servidor.',
+        'Configurar *_SOAT_API_URL y *_SOAT_API_KEY + PLACAPI_API_KEY o RUNT_SOAT_API_URL/KEY en el servidor.',
     },
   };
 }
@@ -456,14 +534,26 @@ async function queryTecnomecanicaAdapter(input: {
   cityCode: ColombianCityCode;
   leadDays: ReminderLeadDay[];
   existing?: TecnomecanicaDossier;
+  placApi?: PlacApiQueryResult | null;
 }): Promise<TecnomecanicaDossier> {
   const checkedAt = new Date().toISOString();
   const rtmDir = getRtmAndPeritajeDirectory();
-  const probe = await fetchAuthorizedAdapterJson('RUNT_RTM_API_URL', 'RUNT_RTM_API_KEY', {
-    placa: input.plate,
-  });
+  const useDirectRtm = isAdapterConfigured('RUNT_RTM_API_URL', 'RUNT_RTM_API_KEY');
+  const placRtm = input.placApi?.data?.hasRtmData ? input.placApi.data.rtmCurrent : null;
+  const placRtmHistory = input.placApi?.data?.rtmHistory ?? [];
+  const probe =
+    !useDirectRtm && input.placApi?.configured
+      ? {
+          status: input.placApi.status,
+          latencyMs: input.placApi.latencyMs,
+          data: null,
+          note: input.placApi.note,
+        }
+      : await fetchAuthorizedAdapterJson('RUNT_RTM_API_URL', 'RUNT_RTM_API_KEY', {
+          placa: input.plate,
+        });
 
-  const expiryDate = input.existing?.expiryDate ?? null;
+  const expiryDate = placRtm?.expiryDate ?? input.existing?.expiryDate ?? null;
   const evalDoc = evaluateDocumentStatus(expiryDate, new Date(), 30);
 
   let tone: DashboardIndicatorTone = 'gray';
@@ -484,21 +574,34 @@ async function queryTecnomecanicaAdapter(input: {
   }
 
   const cityCdas = rtmDir.cdaCenters.filter((c) => c.cityCode === input.cityCode);
+  const usedPlacApi = Boolean(!useDirectRtm && input.placApi?.configured);
+  const history =
+    placRtmHistory.length > 0
+      ? placRtmHistory.map((item) => ({
+          certificateNumber: item.certificateNumber ?? 'Sin certificado',
+          cdaName: item.cdaName ?? 'CDA registrado en RUNT',
+          issueDate: item.issueDate ?? '',
+          expiryDate: item.expiryDate ?? '',
+          result: item.status,
+        }))
+      : (input.existing?.history ?? []);
 
   return {
     status: probe.status,
     tone,
     statusLabel,
-    sourceName: 'RUNT Revisión Tecnomecánica · Red CDA',
+    sourceName: usedPlacApi
+      ? 'RUNT Revisión Tecnomecánica vía PlacAPI · Red CDA'
+      : 'RUNT Revisión Tecnomecánica · Red CDA',
     sourceUrl: RUNT_RTM_CONSULTATION_URL,
     lastUpdatedAt: checkedAt,
-    certificateNumber: input.existing?.certificateNumber ?? null,
-    issueDate: input.existing?.issueDate ?? null,
+    certificateNumber: placRtm?.certificateNumber ?? input.existing?.certificateNumber ?? null,
+    issueDate: placRtm?.issueDate ?? input.existing?.issueDate ?? null,
     expiryDate,
-    cdaName: input.existing?.cdaName ?? null,
+    cdaName: placRtm?.cdaName ?? input.existing?.cdaName ?? null,
     daysRemaining: evalDoc.daysRemaining,
     nextMandatoryDate: expiryDate,
-    history: input.existing?.history ?? [],
+    history,
     reminderSchedule: buildPlannedReminderSchedule(expiryDate, input.leadDays),
     cdaDirectoryUrl: RUNT_CDA_DIRECTORY_URL,
     availableCdaCount: cityCdas.length || rtmDir.cdaCenters.length,
@@ -509,6 +612,7 @@ async function querySimitAndMobilityAdapter(input: {
   plate: string;
   cityCode: ColombianCityCode;
   existing?: FinesDossier;
+  placApi?: PlacApiQueryResult | null;
 }): Promise<{
   data: FinesDossier;
   simitReport: ProviderAdapterReport;
@@ -519,8 +623,19 @@ async function querySimitAndMobilityAdapter(input: {
   const simitAuth = mobDir.authorities.find((a) => a.id === 'simit')!;
   const localAuth = mobDir.authorities.find((a) => a.cityCode === input.cityCode) ?? simitAuth;
 
+  const useDirectSimit = isAdapterConfigured('SIMIT_API_URL', 'SIMIT_API_KEY');
+  const usedPlacApi = Boolean(!useDirectSimit && input.placApi?.configured);
+  const placFinesReady = Boolean(usedPlacApi && input.placApi?.data?.hasFinesData);
+
   const [simitProbe, localProbe] = await Promise.all([
-    fetchAuthorizedAdapterJson('SIMIT_API_URL', 'SIMIT_API_KEY', { placa: input.plate }),
+    usedPlacApi
+      ? Promise.resolve({
+          status: input.placApi!.status,
+          latencyMs: input.placApi!.latencyMs,
+          data: null,
+          note: input.placApi!.note,
+        })
+      : fetchAuthorizedAdapterJson('SIMIT_API_URL', 'SIMIT_API_KEY', { placa: input.plate }),
     fetchAuthorizedAdapterJson(
       `MOVILIDAD_${input.cityCode.toUpperCase()}_API_URL`,
       `MOVILIDAD_${input.cityCode.toUpperCase()}_API_KEY`,
@@ -528,8 +643,12 @@ async function querySimitAndMobilityAdapter(input: {
     ),
   ]);
 
-  const vehicleFines: FineDossierItem[] = input.existing?.vehicleFines ?? [];
-  const ownerPersonFines: FineDossierItem[] = input.existing?.ownerPersonFines ?? [];
+  const vehicleFines: FineDossierItem[] = placFinesReady
+    ? input.placApi!.data!.vehicleFines
+    : (input.existing?.vehicleFines ?? []);
+  const ownerPersonFines: FineDossierItem[] = placFinesReady
+    ? input.placApi!.data!.ownerPersonFines
+    : (input.existing?.ownerPersonFines ?? []);
 
   const activeVehicleFines = vehicleFines.filter((f) => f.status !== 'pagado');
   const activeOwnerFines = ownerPersonFines.filter((f) => f.status !== 'pagado');
@@ -540,12 +659,13 @@ async function querySimitAndMobilityAdapter(input: {
   ).length;
 
   const wasVerified = Boolean(
-    input.existing &&
-      (input.existing.status === 'configured' ||
-        input.existing.status === 'operational' ||
-        input.existing.statusLabel.startsWith('Verificado') ||
-        vehicleFines.length > 0 ||
-        ownerPersonFines.length > 0)
+    placFinesReady ||
+      (input.existing &&
+        (input.existing.status === 'configured' ||
+          input.existing.status === 'operational' ||
+          input.existing.statusLabel.startsWith('Verificado') ||
+          vehicleFines.length > 0 ||
+          ownerPersonFines.length > 0))
   );
 
   let tone: DashboardIndicatorTone = 'gray';
@@ -566,7 +686,7 @@ async function querySimitAndMobilityAdapter(input: {
     status: simitProbe.status,
     tone,
     statusLabel,
-    sourceName: simitAuth.name,
+    sourceName: usedPlacApi ? `${simitAuth.name} (vía PlacAPI)` : simitAuth.name,
     sourceUrl: simitAuth.officialQueryUrl,
     localAuthorityName: localAuth.name,
     localAuthorityUrl: localAuth.officialQueryUrl,
@@ -584,7 +704,9 @@ async function querySimitAndMobilityAdapter(input: {
     data,
     simitReport: {
       id: 'simit',
-      name: 'SIMIT · Federación Colombiana de Municipios',
+      name: usedPlacApi
+        ? 'SIMIT (vía PlacAPI)'
+        : 'SIMIT · Federación Colombiana de Municipios',
       category: 'Multas, comparendos y fotomultas nacionales',
       status: simitProbe.status,
       operational: simitProbe.status === 'configured',
@@ -593,8 +715,8 @@ async function querySimitAndMobilityAdapter(input: {
       latencyMs: simitProbe.latencyMs,
       message: simitProbe.note,
       commercialRequirement:
-        'Convenio interadministrativo o contrato de acceso autorizado con la Federación Colombiana de Municipios (SIMIT). No se evaden captchas del portal público.',
-      technicalRequirement: 'Configurar SIMIT_API_URL y SIMIT_API_KEY con esquema contractual homologado.',
+        'Llave PlacAPI (PLACAPI_API_KEY) o convenio con la Federación Colombiana de Municipios (SIMIT).',
+      technicalRequirement: 'Configurar PLACAPI_API_KEY o SIMIT_API_URL y SIMIT_API_KEY en el servidor.',
     },
     mobilityReport: {
       id: 'secretarias_movilidad',
@@ -618,31 +740,60 @@ async function queryHaciendaTaxesAdapter(input: {
   plate: string;
   cityCode: ColombianCityCode;
   existing?: TaxesDossier;
+  placApi?: PlacApiQueryResult | null;
 }): Promise<{ data: TaxesDossier; report: ProviderAdapterReport }> {
   const checkedAt = new Date().toISOString();
   const jurisdiction = getTaxJurisdiction(input.cityCode);
   const envPrefix = `HACIENDA_${input.cityCode.toUpperCase()}`;
-  const probe = await fetchAuthorizedAdapterJson(`${envPrefix}_API_URL`, `${envPrefix}_API_KEY`, {
-    placa: input.plate,
-  });
+  const useDirectHacienda = isAdapterConfigured(`${envPrefix}_API_URL`, `${envPrefix}_API_KEY`);
+  const placTaxes = input.placApi?.data?.hasTaxesData ? input.placApi.data.taxes : null;
+  const placAppraisalCop = input.placApi?.data?.fasecolda.commercialValueCop ?? null;
+
+  const probe =
+    !useDirectHacienda && placTaxes && input.placApi?.configured
+      ? {
+          status: input.placApi.status,
+          latencyMs: input.placApi.latencyMs,
+          data: null,
+          note: input.placApi.note,
+        }
+      : await fetchAuthorizedAdapterJson(`${envPrefix}_API_URL`, `${envPrefix}_API_KEY`, {
+          placa: input.plate,
+        });
 
   const existing = input.existing;
-  const hasPending = Boolean(existing && existing.pendingYears.length > 0);
+  const pendingYears =
+    placTaxes && placTaxes.pendingYears.length > 0
+      ? placTaxes.pendingYears
+      : placTaxes?.status === 'al_dia'
+        ? []
+        : (existing?.pendingYears ?? []);
+  const pendingAmountCop =
+    placTaxes?.pendingAmountCop !== null && placTaxes?.pendingAmountCop !== undefined
+      ? placTaxes.pendingAmountCop
+      : placTaxes?.status === 'al_dia'
+        ? 0
+        : (existing?.pendingAmountCop ?? null);
+  const paymentDeadline = placTaxes?.paymentDeadline ?? existing?.paymentDeadline ?? null;
+  const discountDeadline = placTaxes?.discountDeadline ?? existing?.discountDeadline ?? null;
+
+  const hasPending = pendingYears.length > 0 || (pendingAmountCop !== null && pendingAmountCop > 0);
   const hasVerifiedPaid = Boolean(
-    existing && !hasPending && existing.statusLabel.toLowerCase().includes('al día')
+    placTaxes?.status === 'al_dia' ||
+      (existing && !hasPending && existing.statusLabel.toLowerCase().includes('al día'))
   );
 
   let tone: DashboardIndicatorTone = 'gray';
   let statusLabel = 'Pendiente de verificación en Hacienda';
   if (hasPending) {
-    const dueEval = existing?.paymentDeadline
-      ? evaluateDocumentStatus(existing.paymentDeadline, new Date(), 30)
+    const dueEval = paymentDeadline
+      ? evaluateDocumentStatus(paymentDeadline, new Date(), 30)
       : null;
     tone = dueEval?.status === 'expired' ? 'red' : 'yellow';
     statusLabel =
       dueEval?.status === 'expired'
-        ? `Vigencia(s) en mora (${existing!.pendingYears.join(', ')})`
-        : `Pendiente vigencia ${existing!.pendingYears.join(', ')}`;
+        ? `Vigencia(s) en mora (${pendingYears.join(', ') || 'pendiente'})`
+        : `Pendiente vigencia ${pendingYears.join(', ') || 'actual'}`;
   } else if (hasVerifiedPaid) {
     tone = 'green';
     statusLabel = 'Impuesto al día (verificado)';
@@ -652,20 +803,21 @@ async function queryHaciendaTaxesAdapter(input: {
     status: probe.status,
     tone,
     statusLabel,
-    sourceName: jurisdiction.authorityName,
+    sourceName: placTaxes ? `${jurisdiction.authorityName} (vía PlacAPI)` : jurisdiction.authorityName,
     sourceUrl: jurisdiction.officialTaxPortalUrl,
     liquidationUrl: jurisdiction.liquidationUrl,
     minTransporteBaseUrl: jurisdiction.minTransporteBaseUrl,
     lastUpdatedAt: checkedAt,
-    registrationDepartment: jurisdiction.departmentName,
-    commercialAppraisalCop: existing?.commercialAppraisalCop ?? null,
-    taxableBaseCop: existing?.taxableBaseCop ?? null,
-    pendingYears: existing?.pendingYears ?? [],
-    pendingAmountCop: existing?.pendingAmountCop ?? null,
+    registrationDepartment: placTaxes?.department ?? jurisdiction.departmentName,
+    commercialAppraisalCop:
+      placTaxes?.commercialAppraisalCop ?? placAppraisalCop ?? existing?.commercialAppraisalCop ?? null,
+    taxableBaseCop: placTaxes?.taxableBaseCop ?? existing?.taxableBaseCop ?? null,
+    pendingYears,
+    pendingAmountCop,
     interestCop: existing?.interestCop ?? null,
     activeDiscountsNote: jurisdiction.discountPolicyNote,
-    discountDeadline: existing?.discountDeadline ?? null,
-    paymentDeadline: existing?.paymentDeadline ?? null,
+    discountDeadline,
+    paymentDeadline,
     calendarNote: jurisdiction.calendarNote,
     jurisdictionDisclaimer:
       'Colombia no cuenta con una única API nacional unificada para impuestos vehiculares: cada departamento y Bogotá D.C. administra su propia Secretaría de Hacienda y calendario tributario.',
@@ -686,7 +838,7 @@ async function queryHaciendaTaxesAdapter(input: {
       commercialRequirement:
         'Convenio tecnológico individual con la Secretaría de Hacienda de Bogotá D.C. o cada Gobernación departamental.',
       technicalRequirement:
-        'Configurar HACIENDA_<CIUDAD>_API_URL y HACIENDA_<CIUDAD>_API_KEY por jurisdicción.',
+        'Configurar HACIENDA_<CIUDAD>_API_URL y HACIENDA_<CIUDAD>_API_KEY por jurisdicción (o PlacAPI consulta-full).',
     },
   };
 }
@@ -694,6 +846,7 @@ async function queryHaciendaTaxesAdapter(input: {
 async function queryHistoryFasecoldaAppraisalAdapters(input: {
   plate: string;
   existing?: VehicleHistoryDossier;
+  placApi?: PlacApiQueryResult | null;
 }): Promise<{
   data: VehicleHistoryDossier;
   fasecoldaReport: ProviderAdapterReport;
@@ -701,9 +854,21 @@ async function queryHistoryFasecoldaAppraisalAdapters(input: {
   appraisalReport: ProviderAdapterReport;
 }> {
   const checkedAt = new Date().toISOString();
+  const useDirectFasecolda = isAdapterConfigured('FASECOLDA_API_URL', 'FASECOLDA_API_KEY');
+  const placFasecolda = input.placApi?.data?.hasFasecoldaData ? input.placApi.data.fasecolda : null;
+  const usedPlacApiForFasecolda = Boolean(!useDirectFasecolda && input.placApi?.configured);
 
   const [fasecoldaProbe, historyProbe, appraisalProbe] = await Promise.all([
-    fetchAuthorizedAdapterJson('FASECOLDA_API_URL', 'FASECOLDA_API_KEY', { placa: input.plate }),
+    usedPlacApiForFasecolda
+      ? Promise.resolve({
+          status: input.placApi!.status,
+          latencyMs: input.placApi!.latencyMs,
+          data: null,
+          note: placFasecolda?.commercialValueCop
+            ? `Avalúo Fasecolda obtenido vía PlacAPI: $${placFasecolda.commercialValueCop.toLocaleString('es-CO')} COP${placFasecolda.code ? ` (Cód. ${placFasecolda.code})` : ''}.`
+            : input.placApi!.note,
+        })
+      : fetchAuthorizedAdapterJson('FASECOLDA_API_URL', 'FASECOLDA_API_KEY', { placa: input.plate }),
     fetchAuthorizedAdapterJson('VEHICLE_HISTORY_API_URL', 'VEHICLE_HISTORY_API_KEY', {
       placa: input.plate,
     }),
@@ -715,12 +880,13 @@ async function queryHistoryFasecoldaAppraisalAdapters(input: {
       id: 'runt_basic_history',
       label: 'Estado de matrícula, SOAT, RTM y limitaciones básicas',
       tier: 'free',
-      status: isAdapterConfigured('RUNT_VEHICLE_API_URL', 'RUNT_VEHICLE_API_KEY')
-        ? 'configured'
-        : 'official_portal_only',
+      status:
+        isAdapterConfigured('RUNT_VEHICLE_API_URL', 'RUNT_VEHICLE_API_KEY') || isPlacApiConfigured()
+          ? 'configured'
+          : 'official_portal_only',
       summary:
         'Consulta ciudadana gratuita disponible directamente en el portal oficial del RUNT con placa y documento del propietario.',
-      sourceName: 'RUNT Consulta Ciudadana',
+      sourceName: isPlacApiConfigured() ? 'RUNT (vía PlacAPI)' : 'RUNT Consulta Ciudadana',
       sourceUrl: RUNT_SOAT_PORTAL_URL,
     },
     {
@@ -761,9 +927,10 @@ async function queryHistoryFasecoldaAppraisalAdapters(input: {
       label: 'Siniestros asegurados y Guía de Valores Fasecolda',
       tier: 'paid',
       status: fasecoldaProbe.status,
-      summary:
-        'Consulta de reclamaciones/siniestros asegurados (mayor cuantía/pérdida total) y avalúo comercial de referencia según Guía de Valores Fasecolda (requiere licencia comercial).',
-      sourceName: 'Fasecolda (Licencia Comercial)',
+      summary: placFasecolda?.commercialValueCop
+        ? `Valor comercial de referencia Fasecolda (vía PlacAPI): $${placFasecolda.commercialValueCop.toLocaleString('es-CO')} COP${placFasecolda.code ? ` · Código ${placFasecolda.code}` : ''}.`
+        : 'Consulta de reclamaciones/siniestros asegurados (mayor cuantía/pérdida total) y avalúo comercial de referencia según Guía de Valores Fasecolda (requiere licencia comercial o PlacAPI).',
+      sourceName: usedPlacApiForFasecolda ? 'Fasecolda (vía PlacAPI)' : 'Fasecolda (Licencia Comercial)',
       sourceUrl: 'https://www.fasecolda.com/',
     },
     {
@@ -779,13 +946,17 @@ async function queryHistoryFasecoldaAppraisalAdapters(input: {
   ];
 
   const data: VehicleHistoryDossier = {
-    status: historyProbe.status,
-    tone: historyProbe.status === 'configured' ? 'green' : 'gray',
+    status: historyProbe.status === 'configured' ? 'configured' : fasecoldaProbe.status,
+    tone: historyProbe.status === 'configured' || placFasecolda ? 'green' : 'gray',
     statusLabel:
       historyProbe.status === 'configured'
         ? 'Proveedor de historial conectado'
-        : 'Consulta oficial disponible (gratuito y pago diferenciados)',
-    sourceName: 'RUNT Histórico Vehicular · Fasecolda · SIBGA',
+        : placFasecolda
+          ? 'Avalúo Fasecolda sincronizado vía PlacAPI'
+          : 'Consulta oficial disponible (gratuito y pago diferenciados)',
+    sourceName: usedPlacApiForFasecolda
+      ? 'RUNT Histórico · Fasecolda (vía PlacAPI) · SIBGA'
+      : 'RUNT Histórico Vehicular · Fasecolda · SIBGA',
     sourceUrl: 'https://www.runt.gov.co/ciudadano/historico-vehicular',
     lastUpdatedAt: checkedAt,
     noAbsenceGuaranteeDisclaimer:
@@ -793,8 +964,9 @@ async function queryHistoryFasecoldaAppraisalAdapters(input: {
     freeTierItems,
     paidTierItems,
     recordedMileageKm: input.existing?.recordedMileageKm ?? null,
-    commercialAppraisalSource:
-      appraisalProbe.status === 'configured'
+    commercialAppraisalSource: placFasecolda?.commercialValueCop
+      ? `Fasecolda vía PlacAPI ($${placFasecolda.commercialValueCop.toLocaleString('es-CO')} COP${placFasecolda.code ? ` · Cód. ${placFasecolda.code}` : ''})`
+      : appraisalProbe.status === 'configured'
         ? 'Proveedor comercial configurado'
         : 'Guía de Valores Fasecolda / SIBGA MinTransporte (consulta oficial)',
   };
@@ -803,7 +975,9 @@ async function queryHistoryFasecoldaAppraisalAdapters(input: {
     data,
     fasecoldaReport: {
       id: 'fasecolda',
-      name: 'Fasecolda · Guía de Valores y Siniestros',
+      name: usedPlacApiForFasecolda
+        ? 'Fasecolda · Guía de Valores (vía PlacAPI)'
+        : 'Fasecolda · Guía de Valores y Siniestros',
       category: 'Avalúo comercial y siniestros asegurados',
       status: fasecoldaProbe.status,
       operational: fasecoldaProbe.status === 'configured',
@@ -812,8 +986,8 @@ async function queryHistoryFasecoldaAppraisalAdapters(input: {
       latencyMs: fasecoldaProbe.latencyMs,
       message: fasecoldaProbe.note,
       commercialRequirement:
-        'Licencia comercial vigente con Fasecolda para consumo de Guía de Valores y consulta de siniestros asegurados.',
-      technicalRequirement: 'Configurar FASECOLDA_API_URL y FASECOLDA_API_KEY en el servidor.',
+        'Llave PlacAPI (PLACAPI_API_KEY) o licencia comercial vigente con Fasecolda.',
+      technicalRequirement: 'Configurar PLACAPI_API_KEY o FASECOLDA_API_URL y FASECOLDA_API_KEY en el servidor.',
     },
     historyReport: {
       id: 'historial_vehicular',
@@ -833,15 +1007,17 @@ async function queryHistoryFasecoldaAppraisalAdapters(input: {
       id: 'avaluos_comerciales',
       name: 'Avalúos Comerciales y Bases Gravables',
       category: 'Referencia de valor comercial y base gravable',
-      status: appraisalProbe.status,
-      operational: appraisalProbe.status === 'configured',
+      status: placFasecolda?.commercialValueCop ? 'configured' : appraisalProbe.status,
+      operational: Boolean(placFasecolda?.commercialValueCop) || appraisalProbe.status === 'configured',
       sourceUrl: 'https://web.mintransporte.gov.co/Sibga/Home/Index',
       lastCheckedAt: checkedAt,
-      latencyMs: appraisalProbe.latencyMs,
-      message: appraisalProbe.note,
+      latencyMs: placFasecolda ? fasecoldaProbe.latencyMs : appraisalProbe.latencyMs,
+      message: placFasecolda?.commercialValueCop
+        ? `Avalúo comercial obtenido vía PlacAPI ($${placFasecolda.commercialValueCop.toLocaleString('es-CO')} COP).`
+        : appraisalProbe.note,
       commercialRequirement:
-        'Licencia comercial con proveedor de avalúos (Fasecolda / Motor / Guía de Valores) o consulta manual gratuita en SIBGA.',
-      technicalRequirement: 'Configurar APPRAISAL_API_URL y APPRAISAL_API_KEY.',
+        'Llave PlacAPI (PLACAPI_API_KEY) o licencia comercial con proveedor de avalúos (Fasecolda / Motor).',
+      technicalRequirement: 'Configurar PLACAPI_API_KEY o APPRAISAL_API_URL y APPRAISAL_API_KEY.',
     },
   };
 }
@@ -1136,6 +1312,21 @@ export async function executeIntegralVehicleLookup(input: {
   const now = new Date();
   const leadDays: ReminderLeadDay[] = existingRecord?.dossier.reminderLeadDays ?? [...REMINDER_LEAD_DAYS];
 
+  // If PlacAPI is configured on the server, run ONE consolidated lookup first (RUNT + SOAT + RTM + SIMIT + Fasecolda + Taxes)
+  const placApiResult = isPlacApiConfigured()
+    ? await queryPlacApiFull({
+        plate: validation.normalizedPlate,
+        docType: input.documentType,
+        docNumber: input.documentNumber,
+        callerId: input.ownerId,
+      })
+    : null;
+
+  const resolvedDisplacementCc =
+    placApiResult?.data?.runt.displacementCc ??
+    existingRecord?.dossier.runt.displacementCc ??
+    null;
+
   // Parallel asynchronous provider queries with partial-response tolerance
   const [runtRes, soatRes, rtmRes, finesRes, taxesRes, historyRes] = await Promise.all([
     queryRuntAdapter({
@@ -1143,34 +1334,40 @@ export async function executeIntegralVehicleLookup(input: {
       docType: input.documentType,
       vehicleCategory: input.vehicleCategory,
       existing: existingRecord?.dossier.runt,
+      placApi: placApiResult,
     }),
     querySoatAndInsurersAdapter({
       plate: validation.normalizedPlate,
       vehicleType: catDef.vehicleType,
-      displacementCc: existingRecord?.dossier.runt.displacementCc ?? null,
+      displacementCc: resolvedDisplacementCc,
       vehicleCategory: input.vehicleCategory,
       leadDays,
       existing: existingRecord?.dossier.soat,
+      placApi: placApiResult,
     }),
     queryTecnomecanicaAdapter({
       plate: validation.normalizedPlate,
       cityCode: safeCity,
       leadDays,
       existing: existingRecord?.dossier.tecnomecanica,
+      placApi: placApiResult,
     }),
     querySimitAndMobilityAdapter({
       plate: validation.normalizedPlate,
       cityCode: safeCity,
       existing: existingRecord?.dossier.fines,
+      placApi: placApiResult,
     }),
     queryHaciendaTaxesAdapter({
       plate: validation.normalizedPlate,
       cityCode: safeCity,
       existing: existingRecord?.dossier.taxes,
+      placApi: placApiResult,
     }),
     queryHistoryFasecoldaAppraisalAdapters({
       plate: validation.normalizedPlate,
       existing: existingRecord?.dossier.history,
+      placApi: placApiResult,
     }),
   ]);
 
@@ -1206,7 +1403,9 @@ export async function executeIntegralVehicleLookup(input: {
   const historyEntry = {
     id: `upd-${crypto.randomUUID().slice(0, 8)}`,
     timestamp: now.toISOString(),
-    source: 'Motor Integral (9 adaptadores)',
+    source: placApiResult?.configured
+      ? 'Motor Integral · PlacAPI (RUNT/SOAT/RTM/SIMIT/Fasecolda)'
+      : 'Motor Integral (9 adaptadores)',
     summary: `Consulta ejecutada para ${validation.formattedPlate} (${safeCity}).`,
     changesDetected: existingRecord
       ? ['Actualización de fuentes disponibles completada.']
@@ -2179,6 +2378,14 @@ export function getGlobalProvidersStatusReport(): {
 } {
   const now = new Date();
   const checkedAt = now.toISOString();
+  const placApiActive = isPlacApiConfigured();
+  const verifikActive = isVerifikConfigured();
+  const runtReady = isAdapterConfigured('RUNT_VEHICLE_API_URL', 'RUNT_VEHICLE_API_KEY') || placApiActive;
+  const simitReady = isAdapterConfigured('SIMIT_API_URL', 'SIMIT_API_KEY') || placApiActive;
+  const fasecoldaReady = isAdapterConfigured('FASECOLDA_API_URL', 'FASECOLDA_API_KEY') || placApiActive;
+  const appraisalReady = isAdapterConfigured('APPRAISAL_API_URL', 'APPRAISAL_API_KEY') || placApiActive;
+  const historyReady = isAdapterConfigured('VEHICLE_HISTORY_API_URL', 'VEHICLE_HISTORY_API_KEY') || verifikActive;
+
   const providers: ProviderAdapterReport[] = [
     {
       id: 'pico_y_placa',
@@ -2195,37 +2402,41 @@ export function getGlobalProvidersStatusReport(): {
     },
     {
       id: 'runt',
-      name: 'RUNT · Registro Único Nacional de Tránsito',
+      name: placApiActive
+        ? 'RUNT · Registro Único Nacional de Tránsito (vía PlacAPI)'
+        : 'RUNT · Registro Único Nacional de Tránsito',
       category: 'Ficha técnica, matrícula, limitaciones, SOAT y RTM',
-      status: isAdapterConfigured('RUNT_VEHICLE_API_URL', 'RUNT_VEHICLE_API_KEY')
-        ? 'configured'
-        : 'pending_credentials',
-      operational: isAdapterConfigured('RUNT_VEHICLE_API_URL', 'RUNT_VEHICLE_API_KEY'),
-      sourceUrl: RUNT_SOAT_PORTAL_URL,
+      status: runtReady ? 'configured' : 'pending_credentials',
+      operational: runtReady,
+      sourceUrl: placApiActive ? PLACAPI_PORTAL_URL : RUNT_SOAT_PORTAL_URL,
       lastCheckedAt: checkedAt,
       latencyMs: 0,
-      message: isAdapterConfigured('RUNT_VEHICLE_API_URL', 'RUNT_VEHICLE_API_KEY')
-        ? 'Credenciales configuradas en servidor.'
-        : 'Pendiente de convenio con Concesión RUNT 2.0 y credenciales API. Enlace oficial disponible.',
-      commercialRequirement: 'Convenio autorizado con Concesión RUNT 2.0 S.A.S.',
-      technicalRequirement: 'Variables RUNT_VEHICLE_API_URL, RUNT_VEHICLE_API_KEY, RUNT_SOAT_API_*, RUNT_RTM_API_*.',
+      message: placApiActive
+        ? 'PlacAPI configurado en servidor para consulta unificada de RUNT, SOAT y Tecnomecánica.'
+        : isAdapterConfigured('RUNT_VEHICLE_API_URL', 'RUNT_VEHICLE_API_KEY')
+          ? 'Credenciales directas RUNT configuradas en servidor.'
+          : 'Configura PLACAPI_API_KEY en Secrets o credenciales RUNT 2.0. Enlace oficial disponible.',
+      commercialRequirement: 'Llave PlacAPI (PLACAPI_API_KEY) o convenio con Concesión RUNT 2.0 S.A.S.',
+      technicalRequirement: 'Variable PLACAPI_API_KEY (recomendada) o RUNT_VEHICLE_API_URL / RUNT_VEHICLE_API_KEY.',
     },
     {
       id: 'simit',
-      name: 'SIMIT · Federación Colombiana de Municipios',
+      name: placApiActive
+        ? 'SIMIT · Federación Colombiana de Municipios (vía PlacAPI)'
+        : 'SIMIT · Federación Colombiana de Municipios',
       category: 'Multas, comparendos, fotomultas y acuerdos de pago',
-      status: isAdapterConfigured('SIMIT_API_URL', 'SIMIT_API_KEY')
-        ? 'configured'
-        : 'pending_credentials',
-      operational: isAdapterConfigured('SIMIT_API_URL', 'SIMIT_API_KEY'),
+      status: simitReady ? 'configured' : 'pending_credentials',
+      operational: simitReady,
       sourceUrl: 'https://www.fcm.org.co/simit/#/home-public',
       lastCheckedAt: checkedAt,
       latencyMs: 0,
-      message: isAdapterConfigured('SIMIT_API_URL', 'SIMIT_API_KEY')
-        ? 'Credenciales configuradas en servidor.'
-        : 'Pendiente de convenio oficial con FCM-SIMIT. No se evaden captchas; enlace oficial disponible.',
-      commercialRequirement: 'Convenio interadministrativo/comercial con Federación Colombiana de Municipios.',
-      technicalRequirement: 'Variables SIMIT_API_URL y SIMIT_API_KEY.',
+      message: placApiActive
+        ? 'PlacAPI configurado en servidor para consulta de comparendos y multas SIMIT.'
+        : isAdapterConfigured('SIMIT_API_URL', 'SIMIT_API_KEY')
+          ? 'Credenciales directas SIMIT configuradas en servidor.'
+          : 'Configura PLACAPI_API_KEY en Secrets o convenio oficial con FCM-SIMIT. Enlace oficial disponible.',
+      commercialRequirement: 'Llave PlacAPI (PLACAPI_API_KEY) o convenio con Federación Colombiana de Municipios.',
+      technicalRequirement: 'Variable PLACAPI_API_KEY o SIMIT_API_URL y SIMIT_API_KEY.',
     },
     {
       id: 'secretarias_movilidad',
@@ -2253,7 +2464,9 @@ export function getGlobalProvidersStatusReport(): {
       sourceUrl: 'https://www.haciendabogota.gov.co/',
       lastCheckedAt: checkedAt,
       latencyMs: 0,
-      message: 'Directorio oficial por departamento operativo; liquidación API pendiente por jurisdicción.',
+      message: placApiActive
+        ? 'Directorio oficial por departamento operativo; consulta unificada intenta sincronizar impuestos vía PlacAPI.'
+        : 'Directorio oficial por departamento operativo; liquidación API pendiente por jurisdicción.',
       commercialRequirement: 'Convenio individual con SDH Bogotá y cada Gobernación departamental.',
       technicalRequirement: 'Variables HACIENDA_<CIUDAD>_API_URL y HACIENDA_<CIUDAD>_API_KEY.',
     },
@@ -2278,48 +2491,52 @@ export function getGlobalProvidersStatusReport(): {
     },
     {
       id: 'fasecolda',
-      name: 'Fasecolda · Guía de Valores y Siniestros',
+      name: placApiActive
+        ? 'Fasecolda · Guía de Valores (vía PlacAPI)'
+        : 'Fasecolda · Guía de Valores y Siniestros',
       category: 'Avalúo comercial y siniestros asegurados',
-      status: isAdapterConfigured('FASECOLDA_API_URL', 'FASECOLDA_API_KEY')
-        ? 'configured'
-        : 'pending_credentials',
-      operational: isAdapterConfigured('FASECOLDA_API_URL', 'FASECOLDA_API_KEY'),
+      status: fasecoldaReady ? 'configured' : 'pending_credentials',
+      operational: fasecoldaReady,
       sourceUrl: 'https://www.fasecolda.com/',
       lastCheckedAt: checkedAt,
       latencyMs: 0,
-      message: 'Pendiente de licencia comercial Fasecolda.',
-      commercialRequirement: 'Suscripción/licencia comercial con Fasecolda.',
-      technicalRequirement: 'Variables FASECOLDA_API_URL y FASECOLDA_API_KEY.',
+      message: placApiActive
+        ? 'Avalúo Fasecolda activo vía PlacAPI.'
+        : 'Configura PLACAPI_API_KEY o licencia comercial Fasecolda.',
+      commercialRequirement: 'Llave PlacAPI (PLACAPI_API_KEY) o suscripción comercial con Fasecolda.',
+      technicalRequirement: 'Variable PLACAPI_API_KEY o FASECOLDA_API_URL y FASECOLDA_API_KEY.',
     },
     {
       id: 'historial_vehicular',
-      name: 'Historial Vehicular Certificado (RUNT Histórico)',
-      category: 'Accidentes, traspasos, prendas, embargos y hurto (servicio pago)',
-      status: isAdapterConfigured('VEHICLE_HISTORY_API_URL', 'VEHICLE_HISTORY_API_KEY')
-        ? 'configured'
-        : 'pending_credentials',
-      operational: isAdapterConfigured('VEHICLE_HISTORY_API_URL', 'VEHICLE_HISTORY_API_KEY'),
-      sourceUrl: 'https://www.runt.gov.co/ciudadano/historico-vehicular',
+      name: verifikActive
+        ? 'Historial de Propietarios, Financiación y Prendas (Verifik + RUNT)'
+        : 'Historial Vehicular Certificado (Verifik / RUNT Histórico)',
+      category: 'Propietarios anónimos, cambios de propietario, financiación y prendas',
+      status: historyReady ? 'configured' : 'pending_credentials',
+      operational: historyReady,
+      sourceUrl: verifikActive ? VERIFIK_DOCS_URL : 'https://www.runt.gov.co/ciudadano/historico-vehicular',
       lastCheckedAt: checkedAt,
       latencyMs: 0,
-      message: 'Diferenciado en consulta gratuita vs informe pago; API pendiente de contrato.',
-      commercialRequirement: 'Contrato pago por consulta con Concesión RUNT o integrador autorizado.',
-      technicalRequirement: 'Variables VEHICLE_HISTORY_API_URL y VEHICLE_HISTORY_API_KEY.',
+      message: verifikActive
+        ? 'Verifik configurado en servidor con anonimización estricta de datos personales de terceros (Ley 1581).'
+        : 'Integración Verifik lista en servidor; configura VERIFIK_TOKEN en Secrets para activar historial complementario de propietarios, financiación y prendas.',
+      commercialRequirement: 'Cuenta comercial y contrato activo en Verifik (VERIFIK_TOKEN) o Concesión RUNT.',
+      technicalRequirement: 'Variable VERIFIK_TOKEN (Bearer en servidor) o VEHICLE_HISTORY_API_URL / VEHICLE_HISTORY_API_KEY.',
     },
     {
       id: 'avaluos_comerciales',
       name: 'Avalúos Comerciales y SIBGA MinTransporte',
       category: 'Avalúo comercial y base gravable oficial',
-      status: isAdapterConfigured('APPRAISAL_API_URL', 'APPRAISAL_API_KEY')
-        ? 'configured'
-        : 'pending_credentials',
-      operational: isAdapterConfigured('APPRAISAL_API_URL', 'APPRAISAL_API_KEY'),
+      status: appraisalReady ? 'configured' : 'pending_credentials',
+      operational: appraisalReady,
       sourceUrl: 'https://web.mintransporte.gov.co/Sibga/Home/Index',
       lastCheckedAt: checkedAt,
       latencyMs: 0,
-      message: 'Enlace oficial SIBGA disponible; API comercial pendiente de licencia.',
-      commercialRequirement: 'Licencia de proveedor de avalúos automotrices en Colombia.',
-      technicalRequirement: 'Variables APPRAISAL_API_URL y APPRAISAL_API_KEY.',
+      message: placApiActive
+        ? 'Referencia comercial Fasecolda activa vía PlacAPI + enlace oficial SIBGA.'
+        : 'Enlace oficial SIBGA disponible; configura PLACAPI_API_KEY o licencia de avalúos.',
+      commercialRequirement: 'Llave PlacAPI (PLACAPI_API_KEY) o licencia de proveedor de avalúos en Colombia.',
+      technicalRequirement: 'Variable PLACAPI_API_KEY o APPRAISAL_API_URL y APPRAISAL_API_KEY.',
     },
   ];
 

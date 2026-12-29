@@ -1,4 +1,5 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { useFirebaseAuth } from '../../contexts/FirebaseAuthContext';
 import {
   AlertTriangle,
   BellRing,
@@ -86,7 +87,7 @@ interface CourseProviderApiItem {
 
 interface FinesLookupApiResponse {
   ok: boolean;
-  status: 'integration_pending' | 'invalid_request' | 'upstream_unavailable';
+  status: 'ok' | 'integration_pending' | 'invalid_request' | 'upstream_unavailable';
   simulated: false;
   captchaBypassAttempted: false;
   checkedAt: string;
@@ -95,6 +96,15 @@ interface FinesLookupApiResponse {
   cityAuthority: AuthorityApiItem;
   simitAuthority: AuthorityApiItem;
   message: string;
+  fines?: Array<{
+    id: string;
+    infractionNumber: string;
+    date: string;
+    authority: string;
+    description: string;
+    amountCop: number;
+    status: 'pendiente' | 'en_acuerdo' | 'pagada';
+  }>;
 }
 
 interface CourseScheduleApiResponse {
@@ -141,12 +151,42 @@ export const FinesComparendosModule: React.FC<FinesComparendosModuleProps> = ({
   vehicle,
   onSyncVehicleFines,
 }) => {
+  const { user: firebaseUser, cloudData, cloudSyncRevision, syncFinesStore, getAuthHeaders } =
+    useFirebaseAuth();
   const [subTab, setSubTab] = useState<FinesSubTab>('resumen');
   const [filter, setFilter] = useState<FinesFilter>('todas');
-  const [store, setStore] = useState(() => loadFinesStore());
+  const [store, setStore] = useState(() =>
+    firebaseUser && cloudData?.finesStore ? cloudData.finesStore : loadFinesStore()
+  );
+  const hydratedFinesUidRef = useRef<string | null>(
+    firebaseUser && cloudData?.uid === firebaseUser.uid ? cloudData.uid : null
+  );
+  const lastFinesRevRef = useRef<number>(cloudSyncRevision);
   const [authorities, setAuthorities] = useState<AuthorityApiItem[]>([]);
   const [courseProviders, setCourseProviders] =
     useState<CourseProviderApiItem[]>(DEFAULT_COURSE_PROVIDERS);
+
+  useEffect(() => {
+    if (!firebaseUser) {
+      if (hydratedFinesUidRef.current !== null) {
+        hydratedFinesUidRef.current = null;
+        lastFinesRevRef.current = 0;
+        setStore(loadFinesStore());
+      }
+      return;
+    }
+    if (cloudData && cloudData.uid === firebaseUser.uid) {
+      const isInitial = hydratedFinesUidRef.current !== cloudData.uid;
+      const isRemoteRev = !isInitial && lastFinesRevRef.current !== cloudSyncRevision;
+      if (isInitial || isRemoteRev) {
+        hydratedFinesUidRef.current = cloudData.uid;
+        lastFinesRevRef.current = cloudSyncRevision;
+        if (Object.keys(cloudData.finesStore.byPlate).length > 0 || isRemoteRev) {
+          setStore(cloudData.finesStore);
+        }
+      }
+    }
+  }, [firebaseUser, cloudData, cloudSyncRevision]);
 
   const finesState = useMemo(
     () =>
@@ -157,7 +197,11 @@ export const FinesComparendosModule: React.FC<FinesComparendosModuleProps> = ({
   const persistFinesState = (next: VehicleFinesModuleState) => {
     setStore((prev) => {
       const updated = updateVehicleFinesState(prev, vehicle.plate, next);
-      saveFinesStore(updated);
+      if (firebaseUser) {
+        syncFinesStore(updated);
+      } else {
+        saveFinesStore(updated);
+      }
       return updated;
     });
     onSyncVehicleFines(toGarageFinesObligation(next));
@@ -194,9 +238,14 @@ export const FinesComparendosModule: React.FC<FinesComparendosModuleProps> = ({
   useEffect(() => {
     setLookupPlate(vehicle.plate);
     setLookupCity(vehicle.meta.city);
+    setFineCity(vehicle.meta.city);
     setLookupResult(null);
     setScheduleNotice(null);
-  }, [vehicle.plate, vehicle.meta.city]);
+    setSelectedCourseFineId('');
+    setAddFineOpen(false);
+    setApptFormOpen(false);
+    setFineError(null);
+  }, [vehicle.id, vehicle.plate, vehicle.meta.city]);
 
   // --- Add Verified Fine Form ---
   const [addFineOpen, setAddFineOpen] = useState(false);
@@ -258,9 +307,13 @@ export const FinesComparendosModule: React.FC<FinesComparendosModuleProps> = ({
     setLookupLoading(true);
     setLookupResult(null);
     try {
+      const authHeaders = await getAuthHeaders();
       const resp = await fetch('/api/v1/fines/lookup', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...authHeaders,
+        },
         body: JSON.stringify({
           queryMode,
           plate: lookupPlate,
@@ -271,6 +324,42 @@ export const FinesComparendosModule: React.FC<FinesComparendosModuleProps> = ({
       });
       const json = (await resp.json()) as FinesLookupApiResponse;
       setLookupResult(json);
+
+      if (json.ok && json.status === 'ok' && Array.isArray(json.fines)) {
+        const nowIso = json.checkedAt || new Date().toISOString();
+        const mappedItems: DetailedFineItem[] = json.fines.map((item, idx) => ({
+          id: item.id || `placapi_fine_${idx}`,
+          kind: /foto|camara|electr/i.test(item.description) ? 'fotomulta' : 'comparendo',
+          comparendoNumber: item.infractionNumber,
+          infractionCode: '',
+          infractionDate: item.date || '',
+          notificationDate: null,
+          cityCode: lookupCity,
+          location: '',
+          description: item.description,
+          authorityName: item.authority || 'SIMIT Nacional',
+          originalAmountCop: Math.max(0, Math.round(item.amountCop)),
+          pendingAmountCop:
+            item.status === 'pagada' ? 0 : Math.max(0, Math.round(item.amountCop)),
+          status:
+            item.status === 'pagada'
+              ? 'pagado'
+              : item.status === 'en_acuerdo'
+                ? 'acuerdo_pago'
+                : 'pendiente',
+          paymentDeadline: null,
+          officialSourceLabel: 'SIMIT vía PlacAPI',
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        }));
+        persistFinesState({
+          ...finesState,
+          consultationStatus: 'verified',
+          lastConsultedAt: nowIso.slice(0, 10),
+          lastConsultedSource: 'SIMIT vía PlacAPI',
+          items: mappedItems,
+        });
+      }
     } catch {
       // Keep UI safe on network error
     } finally {

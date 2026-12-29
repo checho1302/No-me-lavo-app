@@ -12,7 +12,17 @@ import {
   parseVehicleProfileState,
   type VehicleProfileState,
   type VehicleType,
-} from './vehicleLogic';
+} from './vehicleLogic.ts';
+import {
+  isValidVehicleImageVerificationStatus,
+  isValidVehicleSideImageSource,
+  type VehicleImageVerificationStatus,
+  type VehicleSideImageSourceTag,
+} from './vehicleSideImageLogic.ts';
+import type {
+  CarImagesPersistedRef,
+  Vehicle3DPersistedRef,
+} from './carImagesNormalization.ts';
 
 export type TrafficLightTone = 'green' | 'yellow' | 'red';
 
@@ -213,9 +223,77 @@ export interface MaintenanceReminderItem {
   completedAt?: string | null;
 }
 
+export interface VehicleAuthorizedTechnicalInfo {
+  organismoTransito?: string;
+  fechaMatricula?: string;
+  numeroLicenciaTransito?: string;
+  estadoVehiculo?: string;
+  maskedVin?: string;
+  maskedNumeroMotor?: string;
+  maskedNumeroChasis?: string;
+  maskedNumeroSerie?: string;
+  capacidadCargaKg?: number | null;
+  pesoBrutoKg?: number | null;
+  pasajeros?: number | null;
+  puertas?: number | null;
+  ejes?: number | null;
+  valorComercialFasecolda?: number | null;
+  codigoFasecolda?: string;
+  sourceProvider?: string;
+  verifiedAt?: string;
+}
+
+export interface VehicleLookupHistoryItem {
+  id: string;
+  consultedAt: string;
+  provider: string;
+  summary: string;
+  cached: boolean;
+  sourcesCount: number;
+}
+
+export type VehicleCatalogProviderTag =
+  | 'troppa_catalog_co'
+  | 'carimages_api'
+  | 'placapi'
+  | 'verifik'
+  | 'manufacturer_official'
+  | 'manual';
+
+export type VehicleCatalogValidationStatus =
+  | 'catalog_verified'
+  | 'pending_validation'
+  | 'provider_verified'
+  | 'user_confirmed';
+
 export interface VehicleExtendedMeta {
+  catalogId?: string; // ID canónico del catálogo Troppa CO cuando aplica (ej. "mazda-cx-30")
   line: string; // Línea (ej. "Touring", "NS 200 FI", "Grand Touring")
+  version?: string; // Versión / referencia comercial cuando esté disponible (PlacApi / Fasecolda)
+  trimLevel?: string; // Nivel de equipamiento (ej. "Grand Touring", "Intens", "LTZ", "ABS FI")
+  generation?: string; // Generación del modelo cuando esté confirmada
+  engineSpec?: string; // Motorización (ej. "2.0 Skyactiv-G", "1.3T", "Eléctrico 130 kW")
+  transmission?: string; // Transmisión (ej. "Automática 6 vel.", "Mecánica 6 vel.", "e-CVT")
+  batteryCapacityKwh?: string; // Capacidad de batería EV / PHEV (ej. "45.1 kWh (Blade LFP)")
+  catalogProvider?: VehicleCatalogProviderTag;
+  catalogValidationStatus?: VehicleCatalogValidationStatus;
   color: string; // Color (ej. "Negro Nebulosa", "Gris Máquina")
+  vehicleClassLabel?: string; // Clase de vehículo (ej. "Automóvil", "Motocicleta", "Camioneta / SUV")
+  bodywork?: string; // Carrocería (ej. "Sedán", "Hatchback", "SUV", "Naked", "Scooter")
+  fuelType?: string; // Combustible (ej. "Gasolina", "Diésel", "Eléctrico", "Híbrido", "GNV")
+  sideImageStoragePath?: string | null; // Private Firebase Storage path of transparent PNG/WebP side render
+  sideImageUrl?: string | null; // Last resolved image URL / catalog render path
+  sideImageSource?: VehicleSideImageSourceTag;
+  imageCreatedAt?: string | null; // ISO timestamp when the vehicle's image was saved
+  imageVerificationStatus?: VehicleImageVerificationStatus;
+  imageIsRepresentative?: boolean;
+  imageTransparentVerified?: boolean;
+  imageRequiresUserConfirmation?: boolean;
+  carImagesRef?: CarImagesPersistedRef | null; // Persisted verified CarImages API 2D reference
+  model3DRef?: Vehicle3DPersistedRef | null; // Persisted lazy on-demand CarImages API 3D reference
+  maskedOwnerDoc?: string;
+  authorizedTechnicalInfo?: VehicleAuthorizedTechnicalInfo | null;
+  lookupHistory?: VehicleLookupHistoryItem[];
   city: ColombianCityCode;
   serviceType: 'particular' | 'publico';
   powertrain?: 'combustion' | 'hibrido' | 'electrico';
@@ -234,6 +312,7 @@ export interface GarageVehicleRecord {
   id: string;
   plate: string; // Normalized uppercase e.g. ABC123 or ABC12D
   createdAt: string;
+  updatedAt?: string;
   profile: VehicleProfileState;
   meta: VehicleExtendedMeta;
 }
@@ -539,13 +618,162 @@ export function evaluatePicoYPlacaToday(
   };
 }
 
+export function normalizePlateKey(plate: string): string {
+  return String(plate ?? '')
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9]/g, '')
+    .slice(0, 12);
+}
+
+export function inferDefaultVehicleClassLabel(
+  type: VehicleType,
+  powertrain?: 'combustion' | 'hibrido' | 'electrico'
+): string {
+  if (type === 'moto') return 'Motocicleta';
+  if (powertrain === 'electrico') return 'Vehículo eléctrico';
+  if (powertrain === 'hibrido') return 'Vehículo híbrido';
+  return 'Automóvil';
+}
+
+export function inferDefaultFuelType(
+  powertrain?: 'combustion' | 'hibrido' | 'electrico'
+): string {
+  if (powertrain === 'electrico') return 'Eléctrico';
+  if (powertrain === 'hibrido') return 'Híbrido';
+  return '';
+}
+
+function clampOptionalStr(value: unknown, maxLen: number): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const trimmed = value.trim();
+  if (!trimmed) return undefined;
+  return trimmed.slice(0, maxLen);
+}
+
+function clampOptionalNum(value: unknown, maxVal = 1_000_000_000_000): number | null {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) return null;
+  return Math.min(maxVal, Math.round(value));
+}
+
+export function sanitizeAuthorizedTechnicalInfo(
+  raw: unknown
+): VehicleAuthorizedTechnicalInfo | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const obj = raw as Record<string, unknown>;
+  const cleaned: VehicleAuthorizedTechnicalInfo = {};
+
+  const strFields: Array<[keyof VehicleAuthorizedTechnicalInfo, number]> = [
+    ['organismoTransito', 100],
+    ['fechaMatricula', 32],
+    ['numeroLicenciaTransito', 64],
+    ['estadoVehiculo', 48],
+    ['maskedVin', 40],
+    ['maskedNumeroMotor', 40],
+    ['maskedNumeroChasis', 40],
+    ['maskedNumeroSerie', 40],
+    ['codigoFasecolda', 32],
+    ['sourceProvider', 60],
+    ['verifiedAt', 40],
+  ];
+
+  for (const [key, maxLen] of strFields) {
+    const val = clampOptionalStr(obj[key], maxLen);
+    if (val !== undefined) {
+      (cleaned as Record<string, unknown>)[key] = val;
+    }
+  }
+
+  const numFields: Array<[keyof VehicleAuthorizedTechnicalInfo, number]> = [
+    ['capacidadCargaKg', 1_000_000],
+    ['pesoBrutoKg', 1_000_000],
+    ['pasajeros', 200],
+    ['puertas', 20],
+    ['ejes', 20],
+    ['valorComercialFasecolda', 100_000_000_000],
+  ];
+
+  for (const [key, maxVal] of numFields) {
+    const val = clampOptionalNum(obj[key], maxVal);
+    if (val !== null) {
+      (cleaned as Record<string, unknown>)[key] = val;
+    }
+  }
+
+  return Object.keys(cleaned).length > 0 ? cleaned : null;
+}
+
+export function sanitizeVehicleLookupHistory(raw: unknown): VehicleLookupHistoryItem[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const items: VehicleLookupHistoryItem[] = [];
+
+  for (let i = 0; i < raw.length && items.length < 15; i += 1) {
+    const entry = raw[i];
+    if (!entry || typeof entry !== 'object') continue;
+    const obj = entry as Record<string, unknown>;
+    const consultedAt = clampOptionalStr(obj.consultedAt, 40);
+    const provider = clampOptionalStr(obj.provider, 60);
+    const summary = clampOptionalStr(obj.summary, 200);
+    if (!consultedAt || !provider) continue;
+
+    const id = clampOptionalStr(obj.id, 64) ?? `hist_${i}`;
+    const dedupeKey = `${provider}|${consultedAt}`;
+    if (seen.has(dedupeKey)) continue;
+    seen.add(dedupeKey);
+
+    items.push({
+      id,
+      consultedAt,
+      provider,
+      summary: summary ?? 'Consulta vehicular registrada',
+      cached: Boolean(obj.cached),
+      sourcesCount:
+        typeof obj.sourcesCount === 'number' && Number.isFinite(obj.sourcesCount)
+          ? Math.max(0, Math.min(50, Math.round(obj.sourcesCount)))
+          : 0,
+    });
+  }
+
+  return items;
+}
+
+export function appendVehicleLookupHistory(
+  existing: VehicleLookupHistoryItem[] | undefined,
+  entry: Omit<VehicleLookupHistoryItem, 'id'> & { id?: string }
+): VehicleLookupHistoryItem[] {
+  const nextEntry: VehicleLookupHistoryItem = {
+    id: (entry.id || generateLocalId('hist')).slice(0, 64),
+    consultedAt: entry.consultedAt.slice(0, 40),
+    provider: entry.provider.trim().slice(0, 60) || 'placapi',
+    summary: entry.summary.trim().slice(0, 200) || 'Consulta vehicular autorizada',
+    cached: Boolean(entry.cached),
+    sourcesCount: Math.max(0, Math.min(50, Math.round(entry.sourcesCount || 0))),
+  };
+  return sanitizeVehicleLookupHistory([nextEntry, ...(existing ?? [])]);
+}
+
 export function createDefaultVehicleMeta(
   city: ColombianCityCode = 'bogota',
   now: Date = new Date()
 ): VehicleExtendedMeta {
   return {
     line: '',
+    version: '',
+    generation: '',
     color: '',
+    vehicleClassLabel: '',
+    bodywork: '',
+    fuelType: '',
+    sideImageStoragePath: null,
+    sideImageUrl: null,
+    sideImageSource: 'studio_default',
+    imageCreatedAt: null,
+    imageVerificationStatus: 'pending',
+    imageIsRepresentative: true,
+    maskedOwnerDoc: undefined,
+    authorizedTechnicalInfo: null,
+    lookupHistory: [],
     city,
     serviceType: 'particular',
     powertrain: 'combustion',
@@ -582,26 +810,61 @@ export function createVehicleByPlate(input: {
   plate: string;
   type: VehicleType;
   city: ColombianCityCode;
+  catalogId?: string;
   brand?: string;
   model?: string;
   line?: string;
+  version?: string;
+  trimLevel?: string;
+  generation?: string;
+  engineSpec?: string;
+  transmission?: string;
+  batteryCapacityKwh?: string;
+  catalogProvider?: VehicleCatalogProviderTag;
+  catalogValidationStatus?: VehicleCatalogValidationStatus;
   year?: string;
   color?: string;
   displacementCc?: string;
+  vehicleClassLabel?: string;
+  bodywork?: string;
+  fuelType?: string;
+  maskedOwnerDoc?: string;
+  sideImageStoragePath?: string | null;
+  sideImageUrl?: string | null;
+  sideImageSource?: VehicleSideImageSourceTag;
+  imageCreatedAt?: string | null;
+  imageVerificationStatus?: VehicleImageVerificationStatus;
+  imageIsRepresentative?: boolean;
+  imageTransparentVerified?: boolean;
+  imageRequiresUserConfirmation?: boolean;
+  carImagesRef?: CarImagesPersistedRef | null;
+  authorizedTechnicalInfo?: VehicleAuthorizedTechnicalInfo | null;
+  lookupHistory?: VehicleLookupHistoryItem[];
   powertrain?: 'combustion' | 'hibrido' | 'electrico';
 }): GarageVehicleRecord {
   const validation = validateColombianPlate(input.plate, input.type);
-  const normalizedPlate = validation.normalized || input.plate.trim().toUpperCase();
+  const normalizedPlate = validation.normalized || normalizePlateKey(input.plate);
   const baseProfile = createDefaultVehicleProfile();
 
+  const catalogId = (input.catalogId ?? '').trim().slice(0, 80);
   const brand = (input.brand ?? '').trim();
   const model = (input.model ?? '').trim();
   const line = (input.line ?? '').trim();
+  const version = (input.version ?? '').trim();
+  const trimLevel = (input.trimLevel ?? '').trim();
+  const generation = (input.generation ?? '').trim();
+  const engineSpec = (input.engineSpec ?? '').trim();
+  const transmission = (input.transmission ?? '').trim();
+  const batteryCapacityKwh = (input.batteryCapacityKwh ?? '').trim();
   const year = (input.year ?? '').trim().replace(/[^0-9]/g, '').slice(0, 4);
   const color = (input.color ?? '').trim();
   const cc = (input.displacementCc ?? '').trim().replace(/[^0-9]/g, '');
+  const vehicleClassLabel = (input.vehicleClassLabel ?? '').trim();
+  const bodywork = (input.bodywork ?? '').trim();
+  const powertrain = input.powertrain ?? 'combustion';
+  const fuelType = (input.fuelType ?? '').trim() || inferDefaultFuelType(powertrain);
 
-  const hasAnySpecs = Boolean(brand || model || line || year || color);
+  const hasAnySpecs = Boolean(brand || model || line || year || color || bodywork || fuelType);
 
   baseProfile.vehicle = {
     type: input.type,
@@ -614,18 +877,55 @@ export function createVehicleByPlate(input: {
   baseProfile.oilReminder.intervalKm = input.type === 'carro' ? 5000 : 3000;
 
   const meta = createDefaultVehicleMeta(input.city);
+  if (catalogId) meta.catalogId = catalogId;
   meta.line = line;
+  meta.version = version;
+  if (trimLevel) meta.trimLevel = trimLevel;
+  meta.generation = generation;
+  if (engineSpec) meta.engineSpec = engineSpec;
+  if (transmission) meta.transmission = transmission;
+  if (batteryCapacityKwh) meta.batteryCapacityKwh = batteryCapacityKwh;
+  if (input.catalogProvider) meta.catalogProvider = input.catalogProvider;
+  if (input.catalogValidationStatus) meta.catalogValidationStatus = input.catalogValidationStatus;
   meta.color = color;
-  meta.powertrain = input.powertrain ?? 'combustion';
-  if (hasAnySpecs) {
+  meta.vehicleClassLabel = vehicleClassLabel || inferDefaultVehicleClassLabel(input.type, powertrain);
+  meta.bodywork = bodywork;
+  meta.fuelType = fuelType;
+  meta.powertrain = powertrain;
+  meta.maskedOwnerDoc = input.maskedOwnerDoc?.trim() || undefined;
+  meta.sideImageStoragePath = input.sideImageStoragePath ?? null;
+  meta.sideImageUrl = input.sideImageUrl ?? null;
+  meta.sideImageSource = input.sideImageSource ?? 'studio_default';
+  meta.imageCreatedAt = input.imageCreatedAt ?? null;
+  meta.imageVerificationStatus = input.imageVerificationStatus ?? 'pending';
+  meta.imageIsRepresentative =
+    typeof input.imageIsRepresentative === 'boolean'
+      ? input.imageIsRepresentative
+      : meta.sideImageSource !== 'user_photo' &&
+        meta.sideImageSource !== 'user_url' &&
+        meta.sideImageSource !== 'manufacturer_official';
+  if (typeof input.imageTransparentVerified === 'boolean') {
+    meta.imageTransparentVerified = input.imageTransparentVerified;
+  }
+  if (typeof input.imageRequiresUserConfirmation === 'boolean') {
+    meta.imageRequiresUserConfirmation = input.imageRequiresUserConfirmation;
+  }
+  if (input.carImagesRef) {
+    meta.carImagesRef = input.carImagesRef;
+  }
+  meta.authorizedTechnicalInfo = sanitizeAuthorizedTechnicalInfo(input.authorizedTechnicalInfo);
+  meta.lookupHistory = sanitizeVehicleLookupHistory(input.lookupHistory);
+  if (hasAnySpecs && input.catalogValidationStatus !== 'pending_validation') {
     meta.specsStatus = 'verified';
     meta.specsCheckedAt = getTodayIsoDate();
   }
 
+  const nowIso = new Date().toISOString();
   return {
     id: generateLocalId('veh'),
     plate: normalizedPlate,
-    createdAt: new Date().toISOString(),
+    createdAt: nowIso,
+    updatedAt: nowIso,
     profile: baseProfile,
     meta,
   };
@@ -1207,17 +1507,130 @@ export function getActiveGarageVehicle(
   return garage.vehicles[0];
 }
 
+export function hasDuplicatePlateInGarage(
+  garage: VirtualGarageState,
+  plate: string,
+  excludeVehicleId?: string
+): boolean {
+  const normalized = normalizePlateKey(plate);
+  if (!normalized) return false;
+  return garage.vehicles.some(
+    (v) => v.id !== excludeVehicleId && normalizePlateKey(v.plate) === normalized
+  );
+}
+
+function scoreVehicleCompleteness(v: GarageVehicleRecord): number {
+  let score = 0;
+  if (v.profile.vehicle.brand.trim()) score += 2;
+  if (v.profile.vehicle.model.trim()) score += 2;
+  if (v.meta.line.trim()) score += 1;
+  if (v.meta.color.trim()) score += 1;
+  if (v.meta.bodywork?.trim()) score += 1;
+  if (v.meta.fuelType?.trim()) score += 1;
+  if (v.meta.sideImageStoragePath) score += 2;
+  if (v.meta.authorizedTechnicalInfo) score += 4;
+  if ((v.meta.lookupHistory?.length ?? 0) > 0) score += 2;
+  if (v.profile.documents.soatExpiryDate) score += 2;
+  if (v.profile.documents.rtmExpiryDate) score += 2;
+  return score;
+}
+
+/**
+ * Deduplicates vehicles by normalized plate, keeping the most recently updated
+ * (or richest when timestamps tie) record for each plate.
+ */
+export function deduplicateGarageVehiclesByPlate(
+  vehicles: GarageVehicleRecord[]
+): GarageVehicleRecord[] {
+  const byPlate = new Map<string, { index: number; record: GarageVehicleRecord }>();
+  const order: string[] = [];
+
+  vehicles.forEach((record, index) => {
+    const key = normalizePlateKey(record.plate);
+    if (!key) return;
+    const normalizedRecord: GarageVehicleRecord = {
+      ...record,
+      plate: key,
+      updatedAt: record.updatedAt || record.createdAt,
+      profile: {
+        ...record.profile,
+        vehicle: {
+          ...record.profile.vehicle,
+          plate: key,
+        },
+      },
+    };
+    const existing = byPlate.get(key);
+    if (!existing) {
+      byPlate.set(key, { index, record: normalizedRecord });
+      order.push(key);
+      return;
+    }
+
+    const existingTs = Date.parse(existing.record.updatedAt || existing.record.createdAt) || 0;
+    const incomingTs = Date.parse(normalizedRecord.updatedAt || normalizedRecord.createdAt) || 0;
+    const incomingWins =
+      incomingTs > existingTs ||
+      (incomingTs === existingTs &&
+        scoreVehicleCompleteness(normalizedRecord) > scoreVehicleCompleteness(existing.record));
+
+    if (incomingWins) {
+      byPlate.set(key, { index: existing.index, record: normalizedRecord });
+    }
+  });
+
+  return order.map((key) => byPlate.get(key)!.record);
+}
+
+/**
+ * Merges cloud-recovered garage with any pre-existing offline/local vehicles
+ * without duplicating plates. Cloud records ALWAYS take precedence on matching plates
+ * and zero external API calls are ever needed.
+ */
+export function mergeCloudAndLocalGarage(
+  cloudGarage: VirtualGarageState,
+  localGarage: VirtualGarageState
+): VirtualGarageState {
+  const cloudVehicles = deduplicateGarageVehiclesByPlate(cloudGarage.vehicles);
+  const cloudPlates = new Set(cloudVehicles.map((v) => normalizePlateKey(v.plate)));
+  const uniqueLocalOnly = deduplicateGarageVehiclesByPlate(localGarage.vehicles).filter(
+    (v) => {
+      const key = normalizePlateKey(v.plate);
+      return Boolean(key) && key !== 'SINPLACA' && !cloudPlates.has(key);
+    }
+  );
+
+  const mergedVehicles = [...cloudVehicles, ...uniqueLocalOnly];
+  const resolvedActiveId =
+    (cloudGarage.activeVehicleId &&
+    mergedVehicles.some((v) => v.id === cloudGarage.activeVehicleId)
+      ? cloudGarage.activeVehicleId
+      : localGarage.activeVehicleId &&
+          mergedVehicles.some((v) => v.id === localGarage.activeVehicleId)
+        ? localGarage.activeVehicleId
+        : mergedVehicles[0]?.id) ?? null;
+
+  return {
+    version: 2,
+    activeVehicleId: resolvedActiveId,
+    vehicles: mergedVehicles,
+  };
+}
+
 export function addVehicleToGarage(
   garage: VirtualGarageState,
   vehicle: GarageVehicleRecord
 ): { next: VirtualGarageState; duplicate: boolean } {
-  const normalized = vehicle.plate.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
-  if (garage.vehicles.some((v) => v.plate === normalized)) {
+  const normalized = normalizePlateKey(vehicle.plate);
+  if (!normalized || hasDuplicatePlateInGarage(garage, normalized)) {
     return { next: garage, duplicate: true };
   }
+  const nowIso = new Date().toISOString();
   const cleanVehicle: GarageVehicleRecord = {
     ...vehicle,
     plate: normalized,
+    createdAt: vehicle.createdAt || nowIso,
+    updatedAt: nowIso,
     profile: {
       ...vehicle.profile,
       vehicle: {
@@ -1241,9 +1654,32 @@ export function updateGarageVehicle(
   vehicleId: string,
   updater: (current: GarageVehicleRecord) => GarageVehicleRecord
 ): VirtualGarageState {
+  const nowIso = new Date().toISOString();
   return {
     ...garage,
-    vehicles: garage.vehicles.map((v) => (v.id === vehicleId ? updater(v) : v)),
+    vehicles: garage.vehicles.map((v) => {
+      if (v.id !== vehicleId) return v;
+      const updated = updater(v);
+      const nextPlate = normalizePlateKey(updated.plate || updated.profile.vehicle.plate || v.plate);
+      // Prevent changing plate to one already owned by another vehicle in the same garage
+      const safePlate =
+        nextPlate && !hasDuplicatePlateInGarage(garage, nextPlate, vehicleId)
+          ? nextPlate
+          : normalizePlateKey(v.plate);
+      return {
+        ...updated,
+        plate: safePlate,
+        createdAt: updated.createdAt || v.createdAt,
+        updatedAt: nowIso,
+        profile: {
+          ...updated.profile,
+          vehicle: {
+            ...updated.profile.vehicle,
+            plate: safePlate,
+          },
+        },
+      };
+    }),
   };
 }
 
@@ -1264,11 +1700,26 @@ export function removeGarageVehicle(
 }
 
 export function formatVehicleDisplayHeadline(record: GarageVehicleRecord): string {
-  const parts = [
-    record.profile.vehicle.brand.trim(),
-    record.profile.vehicle.model.trim(),
-    record.meta.line.trim(),
-  ].filter(Boolean);
+  const brand = record.profile.vehicle.brand.trim();
+  const model = record.profile.vehicle.model.trim();
+  const line = record.meta.line.trim();
+  const version = (record.meta.version ?? '').trim();
+
+  const parts: string[] = [];
+  const pushUnique = (seg: string) => {
+    if (!seg) return;
+    const lower = seg.toLowerCase();
+    if (parts.some((p) => p.toLowerCase() === lower || p.toLowerCase().includes(lower))) {
+      return;
+    }
+    parts.push(seg);
+  };
+
+  pushUnique(brand);
+  pushUnique(model);
+  pushUnique(line);
+  pushUnique(version);
+
   if (parts.length > 0) return parts.join(' ');
   return record.profile.vehicle.type === 'carro'
     ? `Automóvil · ${formatPlateDisplay(record.plate)}`
@@ -1316,21 +1767,70 @@ export function parseVirtualGarageState(raw: unknown): VirtualGarageState {
           )
         : [];
 
+      const createdAt = typeof item.createdAt === 'string' ? item.createdAt : new Date().toISOString();
+      const updatedAt = typeof item.updatedAt === 'string' ? item.updatedAt : createdAt;
+      const powertrain: 'combustion' | 'hibrido' | 'electrico' =
+        rawMeta?.powertrain === 'electrico' || rawMeta?.powertrain === 'hibrido'
+          ? rawMeta.powertrain
+          : 'combustion';
+
       return {
         id: item.id,
         plate,
-        createdAt: typeof item.createdAt === 'string' ? item.createdAt : new Date().toISOString(),
+        createdAt,
+        updatedAt,
         profile,
         meta: {
           ...baseMeta,
           line: typeof rawMeta?.line === 'string' ? rawMeta.line : '',
+          version: typeof rawMeta?.version === 'string' ? rawMeta.version.trim().slice(0, 60) : '',
+          generation:
+            typeof rawMeta?.generation === 'string' ? rawMeta.generation.trim().slice(0, 60) : '',
           color: typeof rawMeta?.color === 'string' ? rawMeta.color : '',
+          vehicleClassLabel:
+            typeof rawMeta?.vehicleClassLabel === 'string' && rawMeta.vehicleClassLabel.trim()
+              ? rawMeta.vehicleClassLabel.trim()
+              : inferDefaultVehicleClassLabel(profile.vehicle.type, powertrain),
+          bodywork: typeof rawMeta?.bodywork === 'string' ? rawMeta.bodywork : '',
+          fuelType:
+            typeof rawMeta?.fuelType === 'string' && rawMeta.fuelType.trim()
+              ? rawMeta.fuelType.trim()
+              : inferDefaultFuelType(powertrain),
+          sideImageStoragePath:
+            typeof rawMeta?.sideImageStoragePath === 'string' && rawMeta.sideImageStoragePath.trim()
+              ? rawMeta.sideImageStoragePath.trim()
+              : null,
+          sideImageUrl:
+            typeof rawMeta?.sideImageUrl === 'string' && rawMeta.sideImageUrl.trim()
+              ? rawMeta.sideImageUrl.trim()
+              : null,
+          sideImageSource: isValidVehicleSideImageSource(rawMeta?.sideImageSource)
+            ? rawMeta.sideImageSource
+            : 'generic_silhouette',
+          imageCreatedAt:
+            typeof rawMeta?.imageCreatedAt === 'string' && rawMeta.imageCreatedAt.trim()
+              ? rawMeta.imageCreatedAt.trim().slice(0, 40)
+              : null,
+          imageVerificationStatus: isValidVehicleImageVerificationStatus(
+            rawMeta?.imageVerificationStatus
+          )
+            ? rawMeta.imageVerificationStatus
+            : 'pending',
+          imageIsRepresentative:
+            typeof rawMeta?.imageIsRepresentative === 'boolean'
+              ? rawMeta.imageIsRepresentative
+              : rawMeta?.sideImageSource !== 'user_photo' &&
+                rawMeta?.sideImageSource !== 'user_url' &&
+                rawMeta?.sideImageSource !== 'manufacturer_official',
+          maskedOwnerDoc:
+            typeof rawMeta?.maskedOwnerDoc === 'string' && rawMeta.maskedOwnerDoc.trim()
+              ? rawMeta.maskedOwnerDoc.trim()
+              : undefined,
+          authorizedTechnicalInfo: sanitizeAuthorizedTechnicalInfo(rawMeta?.authorizedTechnicalInfo),
+          lookupHistory: sanitizeVehicleLookupHistory(rawMeta?.lookupHistory),
           city,
           serviceType: rawMeta?.serviceType === 'publico' ? 'publico' : 'particular',
-          powertrain:
-            rawMeta?.powertrain === 'electrico' || rawMeta?.powertrain === 'hibrido'
-              ? rawMeta.powertrain
-              : 'combustion',
+          powertrain,
           specsStatus: rawMeta?.specsStatus === 'verified' ? 'verified' : 'pending',
           specsCheckedAt: typeof rawMeta?.specsCheckedAt === 'string' ? rawMeta.specsCheckedAt : null,
           soatInsurer: typeof rawMeta?.soatInsurer === 'string' ? rawMeta.soatInsurer : '',
@@ -1391,15 +1891,17 @@ export function parseVirtualGarageState(raw: unknown): VirtualGarageState {
       };
     });
 
+  const deduplicated = deduplicateGarageVehiclesByPlate(vehicles);
+
   const activeId =
-    typeof obj.activeVehicleId === 'string' && vehicles.some((v) => v.id === obj.activeVehicleId)
+    typeof obj.activeVehicleId === 'string' && deduplicated.some((v) => v.id === obj.activeVehicleId)
       ? obj.activeVehicleId
-      : (vehicles[0]?.id ?? null);
+      : (deduplicated[0]?.id ?? null);
 
   return {
     version: 2,
     activeVehicleId: activeId,
-    vehicles,
+    vehicles: deduplicated,
   };
 }
 

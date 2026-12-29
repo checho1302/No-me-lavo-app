@@ -1,4 +1,5 @@
 import { validateColombianPlate } from '../src/utils/garageLogic.ts';
+import { isPlacApiConfigured } from './placapiProvider.ts';
 
 export type ProviderIntegrationStatus = 'configured' | 'pending_credentials';
 
@@ -139,9 +140,10 @@ export function isSafeProviderHttpsUrl(rawUrl: string): boolean {
 
 export function getAuthorizedProvidersDirectory(): ProviderDirectoryResponse {
   const runtConfigured =
-    isConfiguredEnv('RUNT_SOAT_API_KEY') &&
-    isConfiguredEnv('RUNT_SOAT_API_URL') &&
-    isSafeProviderHttpsUrl(process.env.RUNT_SOAT_API_URL ?? '');
+    isPlacApiConfigured() ||
+    (isConfiguredEnv('RUNT_SOAT_API_KEY') &&
+      isConfiguredEnv('RUNT_SOAT_API_URL') &&
+      isSafeProviderHttpsUrl(process.env.RUNT_SOAT_API_URL ?? ''));
 
   const providers = PROVIDER_DEFINITIONS.map((def) => {
     const configured =
@@ -296,8 +298,9 @@ export async function lookupSoatByPlate(rawPlate: string): Promise<{
       detectedType: validation.detectedType,
       checkedAt,
       officialPortalUrl: RUNT_SOAT_PORTAL_URL,
-      message:
-        'La consulta automática por API con RUNT requiere convenio y credenciales autorizadas en el servidor. Puedes consultar directamente en el portal oficial del RUNT y registrar los datos reales aquí.',
+      message: isPlacApiConfigured()
+        ? 'PlacAPI está activo en el servidor: realiza la consulta desde "Consulta integral" (requiere placa + documento del propietario por normativa RUNT) para traer automáticamente SOAT, RTM, RUNT y multas.'
+        : 'La consulta automática por API con RUNT requiere PLACAPI_API_KEY o convenio autorizado en el servidor. Puedes consultar directamente en el portal oficial del RUNT y registrar los datos reales aquí.',
       policy: null,
     };
   }

@@ -146,7 +146,7 @@ export const PassportPlacesSection: React.FC<PassportPlacesSectionProps> = ({
 
   const handleSaveRiderIdentity = (e: React.FormEvent) => {
     e.preventDefault();
-    const cleanName = riderNameInput.trim() || 'Motero No me lavo';
+    const cleanName = riderNameInput.trim() || 'Motero Troppa';
     const cleanClub = riderClubInput.trim() || 'Bogotá · Colombia';
     onChangePassport({
       ...passportState,

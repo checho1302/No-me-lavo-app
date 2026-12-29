@@ -4,6 +4,8 @@ import {
   type ColombianCityCode,
 } from '../src/utils/garageLogic.ts';
 import { isSafeProviderHttpsUrl } from './insuranceProviders.ts';
+import { isPlacApiConfigured, queryPlacApiFines } from './placapiProvider.ts';
+import type { FineDossierItem } from '../src/utils/vehicleLookupLogic.ts';
 
 export type FinesIntegrationStatus = 'configured' | 'pending_credentials';
 
@@ -225,11 +227,13 @@ export function getOfficialMobilityDirectory(): {
   authorities: OfficialMobilityAuthority[];
   courseProviders: AuthorizedCourseProvider[];
 } {
+  const placApiActive = isPlacApiConfigured();
   const authorities: OfficialMobilityAuthority[] = AUTHORITY_DEFINITIONS.map((def) => {
-    const configured =
+    const directConfigured =
       isConfiguredEnv(def.apiKeyEnv) &&
       isConfiguredEnv(def.apiUrlEnv) &&
       isSafeProviderHttpsUrl(process.env[def.apiUrlEnv] ?? '');
+    const configured = directConfigured || (def.id === 'simit' && placApiActive);
 
     return {
       id: def.id,
@@ -245,9 +249,11 @@ export function getOfficialMobilityDirectory(): {
       supportsDocumentQuery: def.supportsDocumentQuery,
       requiresCaptchaInPortal: def.requiresCaptchaInPortal,
       integrationStatus: configured ? 'configured' : 'pending_credentials',
-      integrationNote: configured
+      integrationNote: directConfigured
         ? 'Integración API autorizada configurada en el servidor.'
-        : 'Integración API pendiente de convenio interadministrativo/comercial y credenciales autorizadas. No se evaden captchas: usa el enlace oficial para consultar directamente.',
+        : def.id === 'simit' && placApiActive
+          ? 'Consulta SIMIT habilitada en el servidor mediante PlacAPI.'
+          : 'Integración API pendiente de convenio interadministrativo/comercial y credenciales autorizadas. No se evaden captchas: usa el enlace oficial para consultar directamente.',
     };
   });
 
@@ -288,9 +294,10 @@ export async function lookupOfficialFines(input: {
   documentType?: string;
   documentNumber?: string;
   cityCode?: string;
+  callerId?: string;
 }): Promise<{
   ok: boolean;
-  status: 'integration_pending' | 'invalid_request' | 'upstream_unavailable';
+  status: 'ok' | 'integration_pending' | 'invalid_request' | 'upstream_unavailable';
   simulated: false;
   captchaBypassAttempted: false;
   checkedAt: string;
@@ -299,7 +306,7 @@ export async function lookupOfficialFines(input: {
   cityAuthority: OfficialMobilityAuthority;
   simitAuthority: OfficialMobilityAuthority;
   message: string;
-  fines: [];
+  fines: FineDossierItem[];
 }> {
   const checkedAt = new Date().toISOString();
   const directory = getOfficialMobilityDirectory();
@@ -336,6 +343,25 @@ export async function lookupOfficialFines(input: {
     const apiKey = (process.env[simitDef.apiKeyEnv] ?? '').trim();
 
     if (!isConfiguredEnv(simitDef.apiKeyEnv) || !isConfiguredEnv(simitDef.apiUrlEnv) || !isSafeProviderHttpsUrl(apiUrl)) {
+      if (isPlacApiConfigured()) {
+        const placRes = await queryPlacApiFines({
+          plate: validation.normalized,
+          callerId: input.callerId,
+        });
+        return {
+          ok: placRes.status === 'configured',
+          status: placRes.status === 'configured' ? 'ok' : 'upstream_unavailable',
+          simulated: false,
+          captchaBypassAttempted: false,
+          checkedAt,
+          queryMode: 'plate',
+          maskedQueryLabel: validation.formatted,
+          cityAuthority,
+          simitAuthority,
+          message: placRes.note,
+          fines: placRes.fines,
+        };
+      }
       return {
         ok: true,
         status: 'integration_pending',
@@ -346,7 +372,7 @@ export async function lookupOfficialFines(input: {
         maskedQueryLabel: validation.formatted,
         cityAuthority,
         simitAuthority,
-        message: `La consulta automática de multas, comparendos y fotomultas para ${validation.formatted} requiere convenio y credenciales autorizadas de SIMIT o ${cityAuthority.shortName}. No evadimos captchas ni inventamos infracciones: abre el portal oficial y registra aquí tus datos reales.`,
+        message: `La consulta automática de multas, comparendos y fotomultas para ${validation.formatted} requiere PLACAPI_API_KEY o convenio autorizado con SIMIT / ${cityAuthority.shortName}. No evadimos captchas ni inventamos infracciones: abre el portal oficial y registra aquí tus datos reales.`,
         fines: [],
       };
     }
@@ -433,6 +459,27 @@ export async function lookupOfficialFines(input: {
 
   const masked = `${docType} ••••${rawDoc.slice(-3)}`;
 
+  if (isPlacApiConfigured()) {
+    const placRes = await queryPlacApiFines({
+      docType,
+      docNumber: rawDoc,
+      callerId: input.callerId,
+    });
+    return {
+      ok: placRes.status === 'configured',
+      status: placRes.status === 'configured' ? 'ok' : 'upstream_unavailable',
+      simulated: false,
+      captchaBypassAttempted: false,
+      checkedAt,
+      queryMode: 'document',
+      maskedQueryLabel: masked,
+      cityAuthority,
+      simitAuthority,
+      message: placRes.note,
+      fines: placRes.fines,
+    };
+  }
+
   return {
     ok: true,
     status: 'integration_pending',
@@ -443,7 +490,7 @@ export async function lookupOfficialFines(input: {
     maskedQueryLabel: masked,
     cityAuthority,
     simitAuthority,
-    message: `La consulta automática por documento (${masked}) está pendiente de convenio oficial con SIMIT y ${cityAuthority.shortName}. Por privacidad y respeto a los captchas oficiales, realiza la consulta en el portal oficial y registra tus comparendos aquí sin almacenar tu documento en nuestros servidores.`,
+    message: `La consulta automática por documento (${masked}) está pendiente de PLACAPI_API_KEY o convenio oficial con SIMIT y ${cityAuthority.shortName}. Por privacidad y respeto a los captchas oficiales, realiza la consulta en el portal oficial y registra tus comparendos aquí sin almacenar tu documento en nuestros servidores.`,
     fines: [],
   };
 }

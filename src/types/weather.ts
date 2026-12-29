@@ -290,4 +290,9 @@ export interface UserPreferences {
   gpsEnabled: boolean;
   pushEnabled: boolean;
   theme: 'light' | 'dark';
+  lastSelectedVehicleId?: string;
+  troppiAutoPlayVoice?: boolean;
+  troppiHandsFreeEnabled?: boolean;
+  troppiHandsFreeWakeWord?: boolean;
+  troppiDrivingNoiseProfile?: 'auto' | 'carro' | 'moto';
 }

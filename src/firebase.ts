@@ -1,15 +1,65 @@
 import { initializeApp } from 'firebase/app';
-import { getAuth, GoogleAuthProvider } from 'firebase/auth';
-import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
+import {
+  browserLocalPersistence,
+  getAuth,
+  GoogleAuthProvider,
+  OAuthProvider,
+  setPersistence,
+} from 'firebase/auth';
+import {
+  doc,
+  getDocFromServer,
+  getFirestore,
+  initializeFirestore,
+  persistentLocalCache,
+  persistentMultipleTabManager,
+  type Firestore,
+} from 'firebase/firestore';
+import { getStorage } from 'firebase/storage';
 import firebaseConfig from '../firebase-applet-config.json';
 
 const app = initializeApp(firebaseConfig);
 
 // CRITICAL: Pass firebaseConfig.firestoreDatabaseId for Enterprise Firestore edition
-export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+// Enable IndexedDB offline persistence + automatic long-polling detection for proxies/iframes
+function createPersistentFirestore(): Firestore {
+  try {
+    return initializeFirestore(
+      app,
+      {
+        experimentalAutoDetectLongPolling: true,
+        localCache: persistentLocalCache({
+          tabManager: persistentMultipleTabManager(),
+        }),
+      },
+      firebaseConfig.firestoreDatabaseId
+    );
+  } catch {
+    return getFirestore(app, firebaseConfig.firestoreDatabaseId);
+  }
+}
+
+export const db = createPersistentFirestore();
 export const auth = getAuth(app);
+export const storage = getStorage(app);
+void setPersistence(auth, browserLocalPersistence).catch(() => {
+  // Fallback safely if browser storage restrictions prevent local persistence
+});
 export const googleProvider = new GoogleAuthProvider();
+googleProvider.addScope('profile');
+googleProvider.addScope('email');
 googleProvider.setCustomParameters({ prompt: 'select_account' });
+
+export const FIREBASE_PROJECT_ID = firebaseConfig.projectId;
+export const FIREBASE_AUTH_CALLBACK_URL = `https://${firebaseConfig.authDomain}/__/auth/handler`;
+
+export function createAppleAuthProvider(): OAuthProvider {
+  const provider = new OAuthProvider('apple.com');
+  provider.addScope('email');
+  provider.addScope('name');
+  provider.setCustomParameters({ locale: 'es_CO' });
+  return provider;
+}
 
 export enum OperationType {
   CREATE = 'create',

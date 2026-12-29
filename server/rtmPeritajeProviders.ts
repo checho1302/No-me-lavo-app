@@ -4,6 +4,7 @@ import {
   type ColombianCityCode,
 } from '../src/utils/garageLogic.ts';
 import { isSafeProviderHttpsUrl } from './insuranceProviders.ts';
+import { isPlacApiConfigured } from './placapiProvider.ts';
 
 export type RtmIntegrationStatus = 'configured' | 'pending_credentials';
 export type PeritajeVehicleClass = 'carro' | 'camioneta' | 'moto';
@@ -250,9 +251,10 @@ export function getRtmAndPeritajeDirectory(): {
   peritajeProviders: AuthorizedPeritajeProvider[];
 } {
   const runtConfigured =
-    isConfiguredEnv('RUNT_RTM_API_KEY') &&
-    isConfiguredEnv('RUNT_RTM_API_URL') &&
-    isSafeProviderHttpsUrl(process.env.RUNT_RTM_API_URL ?? '');
+    isPlacApiConfigured() ||
+    (isConfiguredEnv('RUNT_RTM_API_KEY') &&
+      isConfiguredEnv('RUNT_RTM_API_URL') &&
+      isSafeProviderHttpsUrl(process.env.RUNT_RTM_API_URL ?? ''));
 
   const cdaCenters: AuthorizedCdaCenter[] = CDA_DEFINITIONS.map((def) => {
     const configured =
@@ -358,7 +360,9 @@ export async function lookupRtmByPlate(rawPlate: string): Promise<{
       formattedPlate: validation.formatted,
       checkedAt,
       officialPortalUrl: RUNT_RTM_CONSULTATION_URL,
-      message: `La consulta automática de vigencia de Revisión Tecnomecánica para ${validation.formatted} requiere convenio y credenciales autorizadas del RUNT en el servidor. Consulta directamente en el portal ciudadano del RUNT y registra tu certificado real aquí.`,
+      message: isPlacApiConfigured()
+        ? `PlacAPI está activo en el servidor: consulta ${validation.formatted} desde "Consulta integral" (placa + documento del propietario por normativa RUNT) para traer automáticamente tu Tecnomecánica y SOAT.`
+        : `La consulta automática de vigencia de Revisión Tecnomecánica para ${validation.formatted} requiere PLACAPI_API_KEY o convenio autorizado del RUNT en el servidor. Consulta directamente en el portal ciudadano del RUNT y registra tu certificado real aquí.`,
       certificate: null,
     };
   }

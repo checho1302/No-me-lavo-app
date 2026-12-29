@@ -4,9 +4,9 @@ import {
   generateLocalId,
   getTodayIsoDate,
   parseLocalDateOnly,
-} from './vehicleLogic';
-import type { ColombianCityCode, TrafficLightTone } from './garageLogic';
-import type { StoredDocumentMeta } from './insuranceLogic';
+} from './vehicleLogic.ts';
+import type { ColombianCityCode, TrafficLightTone } from './garageLogic.ts';
+import type { StoredDocumentMeta } from './insuranceLogic.ts';
 
 export type PeritajeVehicleClass = 'carro' | 'camioneta' | 'moto';
 export type PeritajePlanTier = 'basico' | 'completo' | 'premium';

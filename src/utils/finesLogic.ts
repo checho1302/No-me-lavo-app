@@ -5,13 +5,13 @@ import {
   generateLocalId,
   getTodayIsoDate,
   parseLocalDateOnly,
-} from './vehicleLogic';
+} from './vehicleLogic.ts';
 import type {
   ColombianCityCode,
   FineRecord,
   FinesObligation,
   TrafficLightTone,
-} from './garageLogic';
+} from './garageLogic.ts';
 
 export type InfractionKind = 'comparendo' | 'fotomulta' | 'multa_ejecutoriada';
 

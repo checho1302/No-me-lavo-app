@@ -1,19 +1,55 @@
-import React, { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
-import { Bike, Car, CarFront, CheckCircle2, ChevronDown, CloudRain, Route, User, X } from 'lucide-react';
+import React, { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Bike, Car, CarFront, CheckCircle2, Route, User, X } from 'lucide-react';
 import { COLOMBIA_LOCALITIES } from './data/colombiaCatalog';
-import {
-  FunctionWheel,
-  type SosQuickPreset,
-  type WheelActionId,
-} from './components/FunctionWheel';
+import { AutomotiveHubHome } from './components/AutomotiveHubHome';
+import type { AutomotiveServicesTab } from './components/AutomotiveServicesSheet';
+import type { SosQuickPreset } from './components/FunctionWheel';
+import { MapWeatherCircleButton } from './components/MapWeatherCircleButton';
+import { TroppaBottomNavBar } from './components/TroppaBottomNavBar';
+import { TroppaSplashScreen } from './components/TroppaSplashScreen';
 import { OfflineBanner } from './components/PWAInstallButton';
 import type { ProfileTab } from './components/ProfileSheet';
 import type { RodadaGpsStatus } from './components/PassportPlacesSection';
 import type { FuelGpsTrackingStatus } from './components/VehicleExpensesSection';
+import type { GarageDashboardTab } from './components/garage/GarageDashboard';
+import type { FocusedApartadoId } from './components/garage/FocusedSectionSheet';
+import type { ObligationEditorSection } from './components/garage/ObligationEditorModal';
 import { WazeGoogleMap } from './components/WazeGoogleMap';
+import { useFirebaseAuth } from './contexts/FirebaseAuthContext';
+import {
+  extractGreetingFirstName,
+  loadDriverExtraDocs,
+  saveDriverExtraDocs,
+} from './utils/troppiAssistantLogic';
+import type { PlacApiFullBundle } from './utils/placapiFullTypes';
+import {
+  buildGarageVehiclePatchFromPlacApiBundle,
+  mergePlacApiBundleIntoFinesStore,
+  mergePlacApiBundleIntoInsuranceStore,
+  mergePlacApiBundleIntoRtmStore,
+} from './utils/placapiSyncLogic';
+import { loadFinesStore, saveFinesStore } from './utils/finesLogic';
+import { loadInsuranceStore, saveInsuranceStore } from './utils/insuranceLogic';
+import {
+  loadRtmPeritajeStore,
+  saveRtmPeritajeStore,
+  type TrackedServiceKind,
+} from './utils/rtmPeritajeLogic';
+import type { SpecificAutomotiveCategoryId } from './utils/automotiveServicesLogic';
+
+const AutomotiveServicesSheet = lazy(() =>
+  import('./components/AutomotiveServicesSheet').then((m) => ({
+    default: m.AutomotiveServicesSheet,
+  }))
+);
 
 const AlertsSheet = lazy(() =>
   import('./components/AlertsSheet').then((m) => ({ default: m.AlertsSheet }))
+);
+const FocusedSectionSheet = lazy(() =>
+  import('./components/garage/FocusedSectionSheet').then((m) => ({
+    default: m.FocusedSectionSheet,
+  }))
 );
 const ForecastSheet = lazy(() =>
   import('./components/ForecastSheet').then((m) => ({ default: m.ForecastSheet }))
@@ -21,9 +57,19 @@ const ForecastSheet = lazy(() =>
 const FullScreenWeatherMap = lazy(() =>
   import('./components/FullScreenWeatherMap').then((m) => ({ default: m.FullScreenWeatherMap }))
 );
+const PremiumVehicleHistorySheet = lazy(() =>
+  import('./components/garage/PremiumVehicleHistorySheet').then((m) => ({
+    default: m.PremiumVehicleHistorySheet,
+  }))
+);
 const GarageSuperappSheet = lazy(() =>
   import('./components/garage/GarageSuperappSheet').then((m) => ({
     default: m.GarageSuperappSheet,
+  }))
+);
+const TroppaAddVehicleSheet = lazy(() =>
+  import('./components/garage/TroppaAddVehicleSheet').then((m) => ({
+    default: m.TroppaAddVehicleSheet,
   }))
 );
 const LocationSheet = lazy(() =>
@@ -86,27 +132,35 @@ import {
   shouldRecalculateRouteOrigin,
   type TimedGpsFix,
 } from './utils/routeWeatherLogic';
-import { formatTemperature } from './utils/weatherLogic';
 import {
   calculateGpsSegmentKm,
   createDefaultVehicleProfile,
   formatDecimalEs,
   formatVehicleSummaryTitle,
+  getTodayIsoDate,
   isVehicleRegistered,
   saveVehicleProfileState,
   type VehicleProfileState,
 } from './utils/vehicleLogic';
 import {
-  countGarageAttentionBadges,
+  addVehicleToGarage,
+  createEmptyVirtualGarage,
+  createVehicleByPlate,
+  deduplicateGarageVehiclesByPlate,
   evaluateVehicleObligations,
   formatPlateDisplay,
   getActiveGarageVehicle,
   loadVirtualGarageState,
+  normalizePlateKey,
   saveVirtualGarageState,
   updateGarageVehicle,
   type ColombianCityCode,
   type VirtualGarageState,
 } from './utils/garageLogic';
+import {
+  reconcileGarageWithCloud,
+  reconcileNotifications,
+} from './utils/crossDeviceSyncLogic';
 import {
   applyGpsFixToRodada,
   evaluateGpsCheckIns,
@@ -120,6 +174,21 @@ import {
   type PassportPlace,
   type RodadaGpsFix,
 } from './utils/passportLogic';
+import { areUserPreferencesEqual } from './utils/userAccountLogic';
+import {
+  buildPreferencesWithSelectedVehicle,
+  isOnlyActiveVehicleSelectionChange,
+  resolveInitialActiveVehicleId,
+} from './utils/vehicleSwitchIsolationLogic';
+import {
+  evaluateConfigurableVehicleExpirationAlerts,
+  loadLocalReminderPreferences,
+  sanitizeExpirationLeadDays,
+  sanitizeReminderCategories,
+  saveLocalReminderPreferences,
+  type ExpirationReminderModuleId,
+  type ReminderNotificationPreferences,
+} from './utils/dashboardLiveConnectionLogic';
 
 const PREFS_STORAGE_KEY = 'nomelavo_prefs_v2';
 
@@ -129,7 +198,7 @@ const DEFAULT_PREFS: UserPreferences = {
   defaultRadiusKm: 10,
   gpsEnabled: false,
   pushEnabled: false,
-  theme: 'dark',
+  theme: 'light',
 };
 
 function loadPreferences(): UserPreferences {
@@ -145,7 +214,34 @@ function loadPreferences(): UserPreferences {
 }
 
 export default function App() {
+  const {
+    user: firebaseUser,
+    userProfile: firebaseUserProfile,
+    authReady,
+    cloudData,
+    cloudDataLoading,
+    cloudSyncRevision,
+    syncUserPreferences,
+    syncReminderPreferences,
+    selectActiveVehicleInCloud,
+    syncGarageToCloud,
+    syncDriverDocs,
+    syncFinesStore,
+    syncInsuranceStore,
+    syncRtmStore,
+    syncNotifications,
+    recordAuthorizedApiBundle,
+  } = useFirebaseAuth();
   const [preferences, setPreferences] = useState<UserPreferences>(loadPreferences);
+  const [reminderPrefs, setReminderPrefs] = useState<ReminderNotificationPreferences>(
+    loadLocalReminderPreferences
+  );
+  const [localReadAlertIds, setLocalReadAlertIds] = useState<string[]>([]);
+  const lastSyncedNotifSigRef = useRef<string>('');
+  const hydratedProfileUidRef = useRef<string | null>(null);
+  const hydratedCloudGarageUidRef = useRef<string | null>(null);
+  const lastAppliedGarageSyncRevRef = useRef<number>(0);
+  const lastAppliedProfileUpdatedAtRef = useRef<string | null>(null);
 
   const [selectedLoc, setSelectedLoc] = useState<{
     label: string;
@@ -191,11 +287,30 @@ export default function App() {
     Boolean((window as unknown as { __gmpQuotaExceeded?: boolean }).__gmpQuotaExceeded)
   );
   const [quotaBannerDismissed, setQuotaBannerDismissed] = useState(false);
+  const [activeView, setActiveView] = useState<'home' | 'map'>(() => {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      return params.get('view') === 'map' || params.get('autostart') === 'map' ? 'map' : 'home';
+    } catch {
+      return 'home';
+    }
+  });
   const [routeActive, setRouteActive] = useState(false);
   const [isNavigating, setIsNavigating] = useState(false);
   const [wheelOpen, setWheelOpen] = useState(false);
   const [radarBarOpen, setRadarBarOpen] = useState(false);
   const [garageSheetOpen, setGarageSheetOpen] = useState(false);
+  const [garageInitialTab, setGarageInitialTab] = useState<GarageDashboardTab>('resumen');
+  const [garageInitialEditor, setGarageInitialEditor] = useState<ObligationEditorSection | null>(null);
+  const [focusedSection, setFocusedSection] = useState<FocusedApartadoId | null>(null);
+  const [fullVerifySheetOpen, setFullVerifySheetOpen] = useState(false);
+  const [addVehicleSheetOpen, setAddVehicleSheetOpen] = useState(false);
+  const [servicesSheetOpen, setServicesSheetOpen] = useState(false);
+  const [servicesInitialTab, setServicesInitialTab] = useState<AutomotiveServicesTab>('talleres');
+  const [servicesInitialCategory, setServicesInitialCategory] =
+    useState<SpecificAutomotiveCategoryId>('taller_mecanico');
+  const [servicesInitialApptKind, setServicesInitialApptKind] =
+    useState<TrackedServiceKind>('rtm_cda');
   const [profileSheetOpen, setProfileSheetOpen] = useState(false);
   const [profileInitialTab, setProfileInitialTab] = useState<ProfileTab>('pasaporte');
   const [locationSheetOpen, setLocationSheetOpen] = useState(false);
@@ -225,9 +340,18 @@ export default function App() {
   const lastTimedGpsRef = React.useRef<(TimedGpsFix & { speedKmh: number }) | null>(null);
 
   // Lifted Multi-Vehicle Virtual Garage & active vehicle GPS gasoline trip tracker state
-  const [garageState, setGarageState] = useState<VirtualGarageState>(() =>
-    loadVirtualGarageState()
-  );
+  const [garageState, setGarageState] = useState<VirtualGarageState>(() => {
+    const loaded = loadVirtualGarageState();
+    const initialPrefs = loadPreferences();
+    const resolvedActiveId = resolveInitialActiveVehicleId({
+      vehicles: loaded.vehicles,
+      preferences: initialPrefs,
+      currentActiveVehicleId: loaded.activeVehicleId,
+    });
+    return resolvedActiveId === loaded.activeVehicleId
+      ? loaded
+      : { ...loaded, activeVehicleId: resolvedActiveId };
+  });
   const activeGarageVehicle = useMemo(
     () => getActiveGarageVehicle(garageState),
     [garageState]
@@ -239,30 +363,189 @@ export default function App() {
   const [fuelGpsError, setFuelGpsError] = useState<string | null>(null);
   const lastFuelGpsRef = React.useRef<{ lat: number; lng: number; ts: number } | null>(null);
 
-  const handleGarageStateChange = useCallback((next: VirtualGarageState) => {
-    setGarageState(next);
-    saveVirtualGarageState(next);
-    const active = getActiveGarageVehicle(next);
-    if (active) {
-      saveVehicleProfileState(active.profile);
-    }
-  }, []);
+  // Never let a GPS trip delta bleed from one vehicle onto another when switching vehicles
+  useEffect(() => {
+    lastFuelGpsRef.current = null;
+  }, [activeGarageVehicle?.id]);
 
-  const handleVehicleStateChange = useCallback((next: VehicleProfileState) => {
-    saveVehicleProfileState(next);
-    setGarageState((prev) => {
-      const active = getActiveGarageVehicle(prev);
-      if (!active) return prev;
-      const updated = updateGarageVehicle(prev, active.id, (curr) => ({
-        ...curr,
-        plate:
-          next.vehicle.plate?.trim().toUpperCase().replace(/[^A-Z0-9]/g, '') || curr.plate,
-        profile: next,
-      }));
-      saveVirtualGarageState(updated);
-      return updated;
-    });
-  }, []);
+  /**
+   * Switches the active vehicle across the entire app without triggering external API calls
+   * or rewriting vehicle documents. Persists `preferences.lastSelectedVehicleId` locally (guest)
+   * or in `/users/{uid}` (authenticated) so the selected vehicle restores automatically on login.
+   */
+  const handleSelectActiveVehicle = useCallback(
+    (vehicleId: string) => {
+      if (!vehicleId) return;
+      lastFuelGpsRef.current = null;
+
+      setGarageState((prev) => {
+        const target = prev.vehicles.find((v) => v.id === vehicleId);
+        if (!target || prev.activeVehicleId === vehicleId) return prev;
+        const next: VirtualGarageState = {
+          ...prev,
+          activeVehicleId: vehicleId,
+        };
+        if (!firebaseUser) {
+          saveVirtualGarageState(next);
+          saveVehicleProfileState(target.profile);
+        }
+        return next;
+      });
+
+      setPreferences((prevPrefs) => {
+        const nextPrefs = buildPreferencesWithSelectedVehicle(prevPrefs, vehicleId);
+        if (firebaseUser) {
+          selectActiveVehicleInCloud(vehicleId, nextPrefs);
+        }
+        return nextPrefs;
+      });
+    },
+    [firebaseUser, selectActiveVehicleInCloud]
+  );
+
+  const handleGarageStateChange = useCallback(
+    (next: VirtualGarageState, options?: { immediate?: boolean }) => {
+      const dedupedVehicles = deduplicateGarageVehiclesByPlate(next.vehicles);
+      const safeNext: VirtualGarageState = {
+        ...next,
+        vehicles: dedupedVehicles,
+        activeVehicleId:
+          next.activeVehicleId && dedupedVehicles.some((v) => v.id === next.activeVehicleId)
+            ? next.activeVehicleId
+            : (dedupedVehicles[0]?.id ?? null),
+      };
+
+      // If ONLY activeVehicleId changed (no edits/additions/deletions), use lightweight preference persistence
+      if (
+        safeNext.activeVehicleId &&
+        isOnlyActiveVehicleSelectionChange(garageState, safeNext)
+      ) {
+        handleSelectActiveVehicle(safeNext.activeVehicleId);
+        return;
+      }
+
+      setGarageState(safeNext);
+      if (safeNext.activeVehicleId !== garageState.activeVehicleId) {
+        setPreferences((prevPrefs) =>
+          buildPreferencesWithSelectedVehicle(prevPrefs, safeNext.activeVehicleId)
+        );
+      }
+      if (firebaseUser) {
+        syncGarageToCloud(safeNext, options);
+      } else {
+        saveVirtualGarageState(safeNext);
+        const active = getActiveGarageVehicle(safeNext);
+        if (active) {
+          saveVehicleProfileState(active.profile);
+        }
+      }
+    },
+    [firebaseUser, garageState, handleSelectActiveVehicle, syncGarageToCloud]
+  );
+
+  const handleVehicleStateChange = useCallback(
+    (next: VehicleProfileState) => {
+      if (!firebaseUser) {
+        saveVehicleProfileState(next);
+      }
+      setGarageState((prev) => {
+        const active = getActiveGarageVehicle(prev);
+        if (!active) return prev;
+        const updated = updateGarageVehicle(prev, active.id, (curr) => ({
+          ...curr,
+          plate: curr.plate,
+          profile: {
+            ...next,
+            vehicle: {
+              ...next.vehicle,
+              plate: curr.plate,
+            },
+          },
+        }));
+        if (firebaseUser) {
+          syncGarageToCloud(updated);
+        } else {
+          saveVirtualGarageState(updated);
+        }
+        return updated;
+      });
+    },
+    [firebaseUser, syncGarageToCloud]
+  );
+
+  // Hydrate garageState & last selected vehicle from Cloud Firestore automatically on Google sign-in
+  // and propagate live cross-device updates across Android, iOS, and Web without re-prompting registration.
+  useEffect(() => {
+    if (!firebaseUser) {
+      if (hydratedCloudGarageUidRef.current !== null) {
+        hydratedCloudGarageUidRef.current = null;
+        lastAppliedGarageSyncRevRef.current = 0;
+        // Erase private in-memory state cleanly on sign-out (cloud records remain intact)
+        setGarageState(createEmptyVirtualGarage());
+        setPassportState(loadMotoPassportState());
+        setRules([]);
+        setReports([]);
+        setSosAlerts([]);
+        setFavorites([]);
+        setGarageSheetOpen(false);
+        setFullVerifySheetOpen(false);
+        setAddVehicleSheetOpen(false);
+        setFocusedSection(null);
+      }
+      return;
+    }
+
+    if (!cloudData || cloudData.uid !== firebaseUser.uid) {
+      return;
+    }
+
+    const isInitialHydration = hydratedCloudGarageUidRef.current !== cloudData.uid;
+    const isRemoteRevisionUpdate =
+      !isInitialHydration &&
+      cloudSyncRevision > 0 &&
+      lastAppliedGarageSyncRevRef.current !== cloudSyncRevision;
+
+    if (!isInitialHydration && !isRemoteRevisionUpdate) {
+      return;
+    }
+
+    hydratedCloudGarageUidRef.current = cloudData.uid;
+    lastAppliedGarageSyncRevRef.current = cloudSyncRevision;
+
+    if (cloudData.garageState.vehicles.length > 0) {
+      // Never ask the user to re-register vehicles that already exist in their Google account
+      setAddVehicleSheetOpen(false);
+    }
+
+    if (isInitialHydration) {
+      setGarageState((currentLocal) => {
+        const cloudGarage = cloudData.garageState;
+        if (cloudGarage.vehicles.length > 0) {
+          const reconciled = reconcileGarageWithCloud({
+            cloud: cloudGarage,
+            local: currentLocal,
+            preferCloudActiveSelection: true,
+          });
+          if (reconciled.hasLocalChangesToPush) {
+            syncGarageToCloud(reconciled.merged, { immediate: true });
+          }
+          return reconciled.merged;
+        }
+        if (currentLocal.vehicles.length > 0) {
+          const cleanLocal: VirtualGarageState = {
+            ...currentLocal,
+            vehicles: deduplicateGarageVehiclesByPlate(currentLocal.vehicles),
+          };
+          syncGarageToCloud(cleanLocal, { immediate: true });
+          return cleanLocal;
+        }
+        return cloudGarage;
+      });
+    } else {
+      // Live cross-device update from another device or reconnection reconciliation
+      setGarageState(cloudData.garageState);
+    }
+  }, [firebaseUser, cloudData, cloudSyncRevision, syncGarageToCloud]);
 
   // Lifted Pasaporte Motero & active GPS rodada state (auto-checks off visited places in background)
   const [passportState, setPassportState] = useState<MotoPassportState>(() =>
@@ -413,11 +696,15 @@ export default function App() {
         ...curr,
         profile: nextProfile,
       }));
-      saveVirtualGarageState(updated);
-      saveVehicleProfileState(nextProfile);
+      if (firebaseUser) {
+        syncGarageToCloud(updated);
+      } else {
+        saveVirtualGarageState(updated);
+        saveVehicleProfileState(nextProfile);
+      }
       return updated;
     });
-  }, []);
+  }, [firebaseUser, syncGarageToCloud]);
 
   // Continuous background GPS trip distance measurement for gasoline consumption & yield
   useEffect(() => {
@@ -470,8 +757,12 @@ export default function App() {
               ...curr,
               profile: nextProfile,
             }));
-            saveVirtualGarageState(updated);
-            saveVehicleProfileState(nextProfile);
+            if (firebaseUser) {
+              syncGarageToCloud(updated);
+            } else {
+              saveVirtualGarageState(updated);
+              saveVehicleProfileState(nextProfile);
+            }
             return updated;
           });
         }
@@ -563,24 +854,172 @@ export default function App() {
     };
   }, [isRodadaActive, showStampToast]);
 
-  // Sync Tailwind .dark class on <html>
-  useEffect(() => {
+  // Sync Tailwind .dark class on <html> synchronously before paint
+  useLayoutEffect(() => {
     const root = document.documentElement;
-    if (preferences.theme === 'dark') {
-      root.classList.add('dark');
-    } else {
-      root.classList.remove('dark');
+    const isDark = preferences.theme === 'dark';
+    root.classList.toggle('dark', isDark);
+    root.dataset.theme = isDark ? 'dark' : 'light';
+    if (!firebaseUser) {
+      try {
+        localStorage.setItem(PREFS_STORAGE_KEY, JSON.stringify(preferences));
+      } catch {
+        // Ignore storage errors
+      }
     }
-    try {
-      localStorage.setItem(PREFS_STORAGE_KEY, JSON.stringify(preferences));
-    } catch {
-      // Ignore storage errors
+  }, [preferences, firebaseUser]);
+
+  // Hydrate & live-sync cross-device preferences & reminder schedules from Firestore when authenticated
+  useEffect(() => {
+    if (!firebaseUser) {
+      if (hydratedProfileUidRef.current !== null) {
+        hydratedProfileUidRef.current = null;
+        lastAppliedProfileUpdatedAtRef.current = null;
+        lastSyncedNotifSigRef.current = '';
+        setPreferences(DEFAULT_PREFS);
+        setReminderPrefs(loadLocalReminderPreferences());
+        setLocalReadAlertIds([]);
+      }
+      return;
     }
-  }, [preferences]);
+    if (firebaseUserProfile && firebaseUserProfile.uid === firebaseUser.uid) {
+      const isInitial = hydratedProfileUidRef.current !== firebaseUserProfile.uid;
+      const isRemoteUpdate =
+        !isInitial &&
+        firebaseUserProfile.updatedAt !== null &&
+        lastAppliedProfileUpdatedAtRef.current !== firebaseUserProfile.updatedAt;
+
+      if (isInitial || isRemoteUpdate) {
+        hydratedProfileUidRef.current = firebaseUserProfile.uid;
+        lastAppliedProfileUpdatedAtRef.current = firebaseUserProfile.updatedAt;
+        setPreferences((prev) =>
+          areUserPreferencesEqual(prev, firebaseUserProfile.preferences)
+            ? prev
+            : firebaseUserProfile.preferences
+        );
+        const syncedReminders: ReminderNotificationPreferences = {
+          reminderLeadDays: sanitizeExpirationLeadDays(firebaseUserProfile.reminderLeadDays),
+          reminderCategories: sanitizeReminderCategories(firebaseUserProfile.reminderCategories),
+          pushEnabled: Boolean(firebaseUserProfile.pushEnabled),
+        };
+        setReminderPrefs(syncedReminders);
+        saveLocalReminderPreferences(syncedReminders);
+      }
+    }
+  }, [firebaseUser, firebaseUserProfile]);
+
+  // Persist user preference updates back to Firestore when signed in (debounced & no-op guarded)
+  useEffect(() => {
+    if (
+      firebaseUser &&
+      firebaseUserProfile &&
+      hydratedProfileUidRef.current === firebaseUser.uid
+    ) {
+      void syncUserPreferences(preferences);
+    }
+  }, [firebaseUser, firebaseUserProfile, preferences, syncUserPreferences]);
 
   const updatePreferences = useCallback((patch: Partial<UserPreferences>) => {
     setPreferences((prev) => ({ ...prev, ...patch }));
   }, []);
+
+  const handleUpdateReminderPrefs = useCallback(
+    (next: ReminderNotificationPreferences) => {
+      const sanitized: ReminderNotificationPreferences = {
+        reminderLeadDays: sanitizeExpirationLeadDays(next.reminderLeadDays),
+        reminderCategories: sanitizeReminderCategories(next.reminderCategories),
+        pushEnabled: Boolean(next.pushEnabled),
+      };
+      setReminderPrefs(sanitized);
+      saveLocalReminderPreferences(sanitized);
+      if (firebaseUser) {
+        void syncReminderPreferences(sanitized);
+      }
+    },
+    [firebaseUser, syncReminderPreferences]
+  );
+
+  // Evaluate configurable 30, 15, 7, 3, and 1-day expiration alerts across all user vehicles (0 API calls)
+  const expirationAlertsResult = useMemo(() => {
+    const isCloudReady = Boolean(firebaseUser && cloudData && cloudData.uid === firebaseUser.uid);
+    const baseExisting = isCloudReady && cloudData ? cloudData.notifications : [];
+    const readSet = new Set(localReadAlertIds);
+    const mergedExisting =
+      readSet.size > 0
+        ? [
+            ...baseExisting.map((n) => (readSet.has(n.id) ? { ...n, read: true } : n)),
+            ...Array.from(readSet)
+              .filter((id) => !baseExisting.some((n) => n.id === id))
+              .map((id) => ({
+                id,
+                ownerId: firebaseUser?.uid ?? 'guest',
+                vehicleId: garageState.activeVehicleId ?? 'veh_local',
+                category: 'document_change' as const,
+                dedupeKey: id,
+                title: 'Alerta leída',
+                body: 'Alerta marcada como leída.',
+                severity: 'gray' as const,
+                read: true,
+                createdAt: new Date().toISOString(),
+              })),
+          ]
+        : baseExisting;
+
+    return evaluateConfigurableVehicleExpirationAlerts({
+      ownerId: firebaseUser?.uid ?? 'guest',
+      vehicles: garageState.vehicles,
+      activeVehicleId: garageState.activeVehicleId,
+      driverDocs: isCloudReady && cloudData ? cloudData.driverDocs : loadDriverExtraDocs(),
+      preferences: reminderPrefs,
+      insuranceStore: isCloudReady && cloudData ? cloudData.insuranceStore : loadInsuranceStore(),
+      rtmStore: isCloudReady && cloudData ? cloudData.rtmStore : loadRtmPeritajeStore(),
+      finesStore: isCloudReady && cloudData ? cloudData.finesStore : loadFinesStore(),
+      vehicleHistories: isCloudReady && cloudData ? cloudData.vehicleHistories : null,
+      vehicleIntelligence: isCloudReady && cloudData ? cloudData.vehicleIntelligence : null,
+      premiumHistories: isCloudReady && cloudData ? cloudData.premiumHistories : null,
+      existingNotifications: mergedExisting,
+    });
+  }, [firebaseUser, cloudData, garageState, reminderPrefs, localReadAlertIds]);
+
+  // Persist genuinely new triggered vehicle expiration notifications to Firestore (linked to UID + vehicleId)
+  useEffect(() => {
+    if (!firebaseUser || !cloudData || cloudData.uid !== firebaseUser.uid) return;
+    if (expirationAlertsResult.persistedPayloads.length === 0) return;
+
+    const cloudVehicleIdSet = new Set(cloudData.garageState.vehicles.map((v) => v.id));
+    const existingIdSet = new Set(cloudData.notifications.map((n) => n.id));
+    const newPayloads = expirationAlertsResult.persistedPayloads.filter(
+      (p) => cloudVehicleIdSet.has(p.vehicleId) && !existingIdSet.has(p.id)
+    );
+    if (newPayloads.length === 0) return;
+
+    const sig = newPayloads
+      .map((p) => p.id)
+      .sort()
+      .join('|');
+    if (sig === lastSyncedNotifSigRef.current) return;
+    lastSyncedNotifSigRef.current = sig;
+
+    const merged = reconcileNotifications(cloudData.notifications, newPayloads);
+    syncNotifications(merged);
+  }, [firebaseUser, cloudData, expirationAlertsResult.persistedPayloads, syncNotifications]);
+
+  const handleMarkVehicleAlertRead = useCallback(
+    (alertId: string) => {
+      setLocalReadAlertIds((prev) => (prev.includes(alertId) ? prev : [...prev, alertId]));
+      if (firebaseUser && cloudData && cloudData.uid === firebaseUser.uid) {
+        const target = expirationAlertsResult.persistedPayloads.find((p) => p.id === alertId);
+        const existing = cloudData.notifications;
+        const updatedList = existing.some((n) => n.id === alertId)
+          ? existing.map((n) => (n.id === alertId ? { ...n, read: true } : n))
+          : target
+            ? [...existing, { ...target, read: true }]
+            : existing;
+        syncNotifications(updatedList);
+      }
+    },
+    [firebaseUser, cloudData, expirationAlertsResult.persistedPayloads, syncNotifications]
+  );
 
   const fetchCoreWeather = useCallback(async () => {
     const { latitude, longitude, locality, city } = selectedLoc;
@@ -1042,29 +1481,6 @@ export default function App() {
     }, 4500);
   };
 
-  const handleWheelAction = (action: WheelActionId) => {
-    if (action === 'sos') {
-      setSosMenuOpen((prev) => !prev);
-      return;
-    }
-    setSosMenuOpen(false);
-    if (action === 'radar') {
-      setRadarBarOpen((prev) => !prev);
-      return;
-    }
-    if (action === 'pronostico') {
-      setForecastSheetOpen(true);
-      return;
-    }
-    if (action === 'alertas') {
-      setAlertsSheetOpen(true);
-      return;
-    }
-    if (action === 'reportar') {
-      setReportSheetOpen(true);
-    }
-  };
-
   const activeLocalityObj = useMemo(() => {
     const found = COLOMBIA_LOCALITIES.find(
       (l) => l.name === (weather?.location.locality ?? selectedLoc.locality)
@@ -1120,17 +1536,347 @@ export default function App() {
     [activeGarageVehicle]
   );
 
-  const garageBadgeCounts = useMemo(
-    () => countGarageAttentionBadges(garageState),
-    [garageState]
+  const handleOpenGarageAt = useCallback(
+    (tab: GarageDashboardTab = 'resumen', editor: ObligationEditorSection | null = null) => {
+      setWheelOpen(false);
+      setSosMenuOpen(false);
+      setFocusedSection(null);
+      setGarageInitialTab(tab);
+      setGarageInitialEditor(editor);
+      setGarageSheetOpen(true);
+    },
+    []
   );
 
+  const handleOpenFocusedSection = useCallback((section: FocusedApartadoId) => {
+    setWheelOpen(false);
+    setSosMenuOpen(false);
+    setGarageSheetOpen(false);
+    setFullVerifySheetOpen(false);
+    setFocusedSection(section);
+  }, []);
+
+  const handleOpenVehicleModuleFromAlert = useCallback(
+    (moduleId: ExpirationReminderModuleId, vehicleId?: string) => {
+      setAlertsSheetOpen(false);
+      if (vehicleId && vehicleId !== garageState.activeVehicleId) {
+        handleSelectActiveVehicle(vehicleId);
+      }
+      switch (moduleId) {
+        case 'soat':
+          handleOpenFocusedSection('soat');
+          break;
+        case 'tecnomecanica':
+          handleOpenFocusedSection('tecnomecanica');
+          break;
+        case 'pico_y_placa':
+          handleOpenFocusedSection('pico_y_placa');
+          break;
+        case 'multas':
+          handleOpenFocusedSection('multas');
+          break;
+        case 'impuestos':
+          handleOpenFocusedSection('impuestos');
+          break;
+        case 'mantenimiento':
+          handleOpenFocusedSection('revision_aceite');
+          break;
+        case 'todo_riesgo':
+          handleOpenGarageAt('seguros');
+          break;
+        case 'licencia':
+          handleOpenGarageAt('resumen');
+          break;
+      }
+    },
+    [
+      garageState.activeVehicleId,
+      handleSelectActiveVehicle,
+      handleOpenFocusedSection,
+      handleOpenGarageAt,
+    ]
+  );
+
+  const handleOpenFullVerification = useCallback(() => {
+    setWheelOpen(false);
+    setSosMenuOpen(false);
+    setGarageSheetOpen(false);
+    setFocusedSection(null);
+    setFullVerifySheetOpen(true);
+  }, []);
+
+  const persistPlacApiDomainStores = useCallback(
+    (bundle: PlacApiFullBundle, vehicleId?: string) => {
+      if (firebaseUser) {
+        void recordAuthorizedApiBundle({
+          bundle,
+          vehicleId,
+        });
+      }
+
+      // Persist real SIMIT fines into fines store + Firestore (/users/{uid}/fines)
+      const currentFines = cloudData?.finesStore ?? loadFinesStore();
+      const nextFines = mergePlacApiBundleIntoFinesStore({
+        current: currentFines,
+        bundle,
+        fallbackCity: activeGarageCityCode,
+      });
+      if (nextFines) {
+        saveFinesStore(nextFines);
+        if (firebaseUser) {
+          syncFinesStore(nextFines);
+        }
+      }
+
+      // Persist real SOAT current + historical policies into insurance store + Firestore
+      const currentInsurance = cloudData?.insuranceStore ?? loadInsuranceStore();
+      const nextInsurance = mergePlacApiBundleIntoInsuranceStore({
+        current: currentInsurance,
+        bundle,
+      });
+      if (nextInsurance) {
+        saveInsuranceStore(nextInsurance);
+        if (firebaseUser) {
+          syncInsuranceStore(nextInsurance);
+        }
+      }
+
+      // Persist real RTM current + historical inspections into RTM store + Firestore
+      const currentRtm = cloudData?.rtmStore ?? loadRtmPeritajeStore();
+      const nextRtm = mergePlacApiBundleIntoRtmStore({
+        current: currentRtm,
+        bundle,
+      });
+      if (nextRtm) {
+        saveRtmPeritajeStore(nextRtm);
+        if (firebaseUser) {
+          syncRtmStore(nextRtm);
+        }
+      }
+
+      // Persist real driver license expiry date into driverDocs + Firestore
+      if (bundle.licencia.encontrada && bundle.licencia.fechaVencimiento) {
+        const currentDocs = cloudData?.driverDocs ?? loadDriverExtraDocs();
+        const nextDocs = {
+          ...currentDocs,
+          driverLicenseExpiryDate: bundle.licencia.fechaVencimiento,
+        };
+        if (firebaseUser) {
+          syncDriverDocs(nextDocs);
+        } else {
+          saveDriverExtraDocs(nextDocs);
+        }
+      }
+    },
+    [
+      activeGarageCityCode,
+      cloudData?.driverDocs,
+      cloudData?.finesStore,
+      cloudData?.insuranceStore,
+      cloudData?.rtmStore,
+      firebaseUser,
+      recordAuthorizedApiBundle,
+      syncDriverDocs,
+      syncFinesStore,
+      syncInsuranceStore,
+      syncRtmStore,
+    ]
+  );
+
+  const handleSaveReportPdfToMyDocuments = useCallback(
+    (docInput: {
+      id: string;
+      plate: string;
+      fileName: string;
+      sizeBytes: number;
+      sha256Hex: string;
+      label: string;
+      uploadedAt: string;
+    }) => {
+      const normalizedPlate = normalizePlateKey(docInput.plate);
+      if (!normalizedPlate) return;
+      const currentInsurance = cloudData?.insuranceStore ?? loadInsuranceStore();
+      const existingVehicleIns = currentInsurance.byPlate[normalizedPlate] ?? {
+        plate: normalizedPlate,
+        soat: {
+          status: 'pending_query' as const,
+          policyNumber: '',
+          insurer: '',
+          issueDate: null,
+          expiryDate: null,
+          lastConsultedAt: null,
+          sourceLabel: 'RUNT Oficial',
+          documentId: null,
+        },
+        alertConfig: { enabled: true, daysBefore: [30, 15, 7, 1] },
+        todoRiesgoPolicies: [],
+        history: [],
+        orders: [],
+        documentsMeta: [],
+      };
+
+      const alreadySaved = existingVehicleIns.documentsMeta.some(
+        (d) => d.id === docInput.id || (docInput.sha256Hex && d.sha256Hex === docInput.sha256Hex)
+      );
+      if (alreadySaved) return;
+
+      const nextStore = {
+        ...currentInsurance,
+        byPlate: {
+          ...currentInsurance.byPlate,
+          [normalizedPlate]: {
+            ...existingVehicleIns,
+            documentsMeta: [
+              {
+                id: docInput.id,
+                plate: normalizedPlate,
+                kind: 'otro' as const,
+                fileName: docInput.fileName,
+                mimeType: 'application/pdf' as const,
+                sizeBytes: Math.max(1, docInput.sizeBytes),
+                sha256Hex: docInput.sha256Hex || 'verified_pdf',
+                uploadedAt: docInput.uploadedAt,
+                label: docInput.label,
+              },
+              ...existingVehicleIns.documentsMeta,
+            ].slice(0, 30),
+          },
+        },
+      };
+
+      saveInsuranceStore(nextStore);
+      if (firebaseUser) {
+        syncInsuranceStore(nextStore);
+      }
+    },
+    [cloudData?.insuranceStore, firebaseUser, syncInsuranceStore]
+  );
+
+  const handlePlacApiBundleReceived = useCallback(
+    (bundle: PlacApiFullBundle) => {
+      const normalizedPlate = normalizePlateKey(bundle.plate);
+      const existing = garageState.vehicles.find((v) => normalizePlateKey(v.plate) === normalizedPlate);
+
+      if (existing) {
+        const today = getTodayIsoDate();
+        const updated = updateGarageVehicle(garageState, existing.id, (curr) =>
+          buildGarageVehiclePatchFromPlacApiBundle({
+            current: curr,
+            bundle,
+            todayIso: today,
+          })
+        );
+        handleGarageStateChange(updated, { immediate: true });
+      }
+
+      persistPlacApiDomainStores(bundle, existing?.id);
+    },
+    [garageState, handleGarageStateChange, persistPlacApiDomainStores]
+  );
+
+  const handleSyncFullBundleToGarage = useCallback(
+    (bundle: PlacApiFullBundle) => {
+      const today = getTodayIsoDate();
+      const normalizedPlate = normalizePlateKey(bundle.plate);
+      const existing = garageState.vehicles.find((v) => normalizePlateKey(v.plate) === normalizedPlate);
+      const vehicleType: 'moto' | 'carro' =
+        bundle.vehicle.tipoVehiculoDetectado === 'moto' ? 'moto' : 'carro';
+
+      const applyPatch = (curr: (typeof garageState.vehicles)[number]) =>
+        buildGarageVehiclePatchFromPlacApiBundle({
+          current: curr,
+          bundle,
+          todayIso: today,
+        });
+
+      let syncedVehicleId: string | undefined;
+      if (existing) {
+        syncedVehicleId = existing.id;
+        const updated = updateGarageVehicle(garageState, existing.id, applyPatch);
+        handleGarageStateChange(
+          {
+            ...updated,
+            activeVehicleId: existing.id,
+          },
+          { immediate: true }
+        );
+      } else {
+        const created = applyPatch(
+          createVehicleByPlate({
+            plate: normalizedPlate,
+            type: vehicleType,
+            city: activeGarageCityCode,
+          })
+        );
+        syncedVehicleId = created.id;
+        const added = addVehicleToGarage(garageState, created);
+        handleGarageStateChange(
+          {
+            ...added.next,
+            activeVehicleId: created.id,
+          },
+          { immediate: true }
+        );
+      }
+
+      persistPlacApiDomainStores(bundle, syncedVehicleId);
+      setReportToast(`Datos de ${normalizedPlate} sincronizados correctamente.`);
+    },
+    [
+      garageState,
+      activeGarageCityCode,
+      handleGarageStateChange,
+      persistPlacApiDomainStores,
+    ]
+  );
+
+  const handleOpenServicesAt = useCallback(
+    (
+      tab: AutomotiveServicesTab,
+      options?: {
+        category?: SpecificAutomotiveCategoryId;
+        appointmentKind?: TrackedServiceKind;
+      }
+    ) => {
+      setWheelOpen(false);
+      setSosMenuOpen(false);
+      setServicesInitialTab(tab);
+      if (options?.category) {
+        setServicesInitialCategory(options.category);
+      }
+      if (options?.appointmentKind) {
+        setServicesInitialApptKind(options.appointmentKind);
+      }
+      setServicesSheetOpen(true);
+    },
+    []
+  );
+
+  const handleOpenAddVehicle = useCallback(() => {
+    setWheelOpen(false);
+    setSosMenuOpen(false);
+    setGarageSheetOpen(false);
+    setFocusedSection(null);
+    setFullVerifySheetOpen(false);
+    setAddVehicleSheetOpen(true);
+  }, []);
+
   const showQuotaBanner = quotaExceeded && !quotaBannerDismissed;
+  const isMapView = activeView === 'map';
 
   return (
-    <div className="relative h-[100dvh] w-screen overflow-hidden select-none bg-[#f3f3f1] dark:bg-[#0a0c10]">
-      {/* Compact Dismissible Google Maps Platform Quota Notice (only visible if quota is exceeded) */}
-      {showQuotaBanner && (
+    <div
+      className={
+        isMapView
+          ? 'relative h-[100dvh] w-screen overflow-hidden select-none bg-[#f3f3f1] dark:bg-[#0a0c10]'
+          : 'relative min-h-[100dvh] w-full overflow-x-hidden bg-[#F2F3F4] dark:bg-[#14161A]'
+      }
+    >
+      {/* Animated Troppa Brand Launch Splash Screen */}
+      <TroppaSplashScreen appReady={authReady && !cloudDataLoading} />
+
+      {/* Compact Dismissible Google Maps Platform Quota Notice (only visible on map if quota is exceeded) */}
+      {isMapView && showQuotaBanner && (
         <div className="bg-amber-50/95 dark:bg-amber-950/90 backdrop-blur-md border-b border-amber-200 dark:border-amber-800/70 text-amber-900 dark:text-amber-100 px-3 py-2 text-xs text-center fixed top-0 left-0 right-0 z-50 shadow-sm flex items-center justify-center gap-2">
           <span>
             Google Maps Platform quota reached. If you are the app owner, visit{' '}
@@ -1155,185 +1901,155 @@ export default function App() {
         </div>
       )}
 
-      {/* 1. Full-Screen Live Traffic, Rain-Avoidance & SAB Bogotá Map (automatic clean fallback if Google Maps quota is reached) */}
-      {mapsApiKey && !quotaExceeded ? (
-        <WazeGoogleMap
-          apiKey={mapsApiKey}
-          center={{
-            latitude: selectedLoc.latitude,
-            longitude: selectedLoc.longitude,
-            locality: activeLocalityName,
-            city: activeCityName,
-            isGps: selectedLoc.isGps,
+      {/* A. PRIMARY AUTOMOTIVE HOME HUB VIEW (Troppa Interface) */}
+      {!isMapView && (
+        <AutomotiveHubHome
+          garage={garageState}
+          userFirstName={extractGreetingFirstName(firebaseUser?.displayName, firebaseUser?.email)}
+          onSelectVehicle={handleSelectActiveVehicle}
+          onOpenAddVehicle={handleOpenAddVehicle}
+          weatherTempC={weather?.current.temperatureC ?? null}
+          tempUnit={preferences.tempUnit}
+          locationLabel={`${activeLocalityName}, ${activeCityName}`}
+          weatherSummaryLine={weatherSummaryLine}
+          urgentAlertsCount={expirationAlertsResult.unreadCount + combinedAlerts.length}
+          onOpenMap={() => setActiveView('map')}
+          onOpenNotifications={() => setAlertsSheetOpen(true)}
+          onOpenGarage={handleOpenGarageAt}
+          onOpenFocusedSection={handleOpenFocusedSection}
+          onOpenFullVerification={handleOpenFullVerification}
+          onOpenServicesSheet={handleOpenServicesAt}
+          onOpenSos={() => {
+            setSosPreset('accidente');
+            setSosSheetOpen(true);
           }}
-          liveGps={liveGps}
-          gpsStatus={gpsStatus}
-          onRequestGps={handleRequestGps}
-          stations={stations}
-          radar={radar}
-          bogotaGeoJson={bogotaGeoJson}
-          reports={reports}
-          favorites={favorites}
-          theme={preferences.theme}
-          radarBarOpen={radarBarOpen}
-          onCloseRadarBar={() => setRadarBarOpen(false)}
-          onRefreshRadar={fetchRadar}
-          onSelectStation={(st) => setSelectedStation(st)}
-          onRouteActiveChange={setRouteActive}
-          onNavigatingChange={setIsNavigating}
+          onOpenProfile={() => {
+            setProfileInitialTab('pasaporte');
+            setProfileSheetOpen(true);
+          }}
         />
-      ) : mapsConfigResolved || quotaExceeded ? (
-        <Suspense fallback={null}>
-          <FullScreenWeatherMap
-            center={{
-              latitude: selectedLoc.latitude,
-              longitude: selectedLoc.longitude,
-              locality: activeLocalityName,
-              city: activeCityName,
-              isGps: selectedLoc.isGps,
-            }}
-            stations={stations}
-            radar={radar}
-            bogotaGeoJson={bogotaGeoJson}
-            favorites={favorites}
-            theme={preferences.theme}
-            radarBarOpen={radarBarOpen}
-            topOffsetForBanner={showQuotaBanner}
-            onCloseRadarBar={() => setRadarBarOpen(false)}
-            onRefreshRadar={fetchRadar}
-            onSelectStation={(st) => setSelectedStation(st)}
-            onRouteActiveChange={setRouteActive}
-          />
-        </Suspense>
-      ) : null}
-
-      {/* 2. Top Floating Minimal Header: Liquid Glass Weather Pill (Left) & Mi Garaje + Profile (Right) */}
-      {!isNavigating && (
-        <header
-          className={`fixed ${
-            showQuotaBanner ? 'top-10' : 'top-0'
-          } left-0 right-0 z-20 safe-header-top sm:px-4 flex items-start justify-between gap-2 sm:gap-3 pointer-events-none transition-all`}
-        >
-          {/* Compact Liquid Glass Live Weather & Locality Pill */}
-          <button
-            type="button"
-            onClick={() => setLocationSheetOpen(true)}
-            aria-label={`Cambiar ubicación: ${activeLocalityName}, ${activeCityName}`}
-            className="pointer-events-auto h-11 min-w-0 max-w-[calc(100vw-184px)] sm:max-w-[260px] pl-1.5 pr-3 rounded-full liquid-glass liquid-glass-interactive flex items-center gap-2 text-left"
-          >
-            <div className="w-8 h-8 rounded-full bg-sky-500/18 dark:bg-sky-400/20 border border-sky-400/30 text-sky-600 dark:text-sky-300 flex items-center justify-center shrink-0 shadow-[inset_0_1px_0.5px_rgba(255,255,255,0.45)]">
-              <CloudRain className="w-4 h-4" />
-            </div>
-            {weather?.current.temperatureC !== null && weather?.current.temperatureC !== undefined && (
-              <span className="text-[19px] sm:text-[20px] font-bold font-display tracking-tight tabular-nums text-slate-900 dark:text-white leading-none shrink-0">
-                {formatTemperature(weather.current.temperatureC, preferences.tempUnit).replace(/[CF]$/, '')}
-              </span>
-            )}
-            <div className="min-w-0 flex flex-col justify-center">
-              <div className="flex items-center gap-0.5 text-xs font-semibold text-slate-900 dark:text-white leading-tight">
-                <span className="truncate">{activeLocalityName}</span>
-                <ChevronDown className="w-3.5 h-3.5 text-slate-500 dark:text-slate-300 shrink-0" />
-              </div>
-              <p className="text-[10px] font-medium text-slate-600 dark:text-slate-300/85 leading-tight truncate">
-                {weatherSummaryLine}
-              </p>
-            </div>
-          </button>
-
-          {/* Top-Right Cluster: Mi Garaje Virtual Pill + Profile Circle */}
-          <div className="pointer-events-auto flex items-center gap-2 shrink-0">
-            <button
-              type="button"
-              data-testid="open-garage-superapp-btn"
-              onClick={() => {
-                setWheelOpen(false);
-                setSosMenuOpen(false);
-                setGarageSheetOpen(true);
-              }}
-              aria-label={
-                activeGarageVehicle
-                  ? `Abrir Mi Garaje · Placa ${activeGarageVehicle.plate}`
-                  : 'Abrir Mi Garaje Virtual'
-              }
-              title="Mi Garaje · Gestión vehicular"
-              className="relative h-11 pl-2.5 pr-3 rounded-full liquid-glass liquid-glass-interactive inline-flex items-center gap-2 text-slate-900 dark:text-white whitespace-nowrap shrink-0"
-            >
-              <span className="w-7 h-7 rounded-full liquid-glass-blue text-white flex items-center justify-center shrink-0">
-                {activeGarageVehicle ? (
-                  activeGarageVehicle.profile.vehicle.type === 'carro' ? (
-                    <Car className="w-3.5 h-3.5" />
-                  ) : (
-                    <Bike className="w-3.5 h-3.5" />
-                  )
-                ) : (
-                  <CarFront className="w-3.5 h-3.5" />
-                )}
-              </span>
-
-              {activeGarageVehicle ? (
-                <span className="flex items-center gap-1.5">
-                  <span className="font-mono text-xs font-extrabold tracking-wide tabular-nums">
-                    {formatPlateDisplay(activeGarageVehicle.plate)}
-                  </span>
-                  {activeVehicleHealth && (
-                    <span
-                      aria-hidden="true"
-                      className={`w-2 h-2 rounded-full shrink-0 ${
-                        activeVehicleHealth.tone === 'red'
-                          ? 'bg-rose-500'
-                          : activeVehicleHealth.tone === 'yellow'
-                            ? 'bg-amber-400'
-                            : 'bg-emerald-500'
-                      }`}
-                    />
-                  )}
-                </span>
-              ) : (
-                <span className="text-xs font-bold tracking-tight">Garaje</span>
-              )}
-
-              {garageBadgeCounts.urgentTotal > 0 && (
-                <span
-                  aria-label={`${garageBadgeCounts.urgentTotal} alertas vehiculares`}
-                  className={`absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full text-[10px] font-extrabold font-mono tabular-nums leading-none flex items-center justify-center text-white shadow-sm ${
-                    garageBadgeCounts.redTotal > 0 ? 'bg-rose-500' : 'bg-amber-500'
-                  }`}
-                >
-                  {garageBadgeCounts.urgentTotal > 9 ? '9+' : garageBadgeCounts.urgentTotal}
-                </span>
-              )}
-            </button>
-
-            {/* Top-Right Minimal Liquid Glass Profile Circle */}
-            <button
-              type="button"
-              onClick={() => {
-                setWheelOpen(false);
-                setSosMenuOpen(false);
-                setProfileInitialTab('pasaporte');
-                setProfileSheetOpen(true);
-              }}
-              aria-label="Abrir perfil"
-              title="Pasaporte Motero y Perfil"
-              className="relative w-11 h-11 rounded-full liquid-glass liquid-glass-interactive flex items-center justify-center text-slate-800 dark:text-slate-100 shrink-0"
-            >
-              <User className="w-[18px] h-[18px] stroke-[1.9]" />
-              {isRodadaActive && (
-                <span
-                  aria-hidden="true"
-                  className="absolute top-2 right-2 w-2 h-2 rounded-full border border-white/90 dark:border-slate-900/90 bg-emerald-400 animate-pulse shadow-[0_0_8px_rgba(52,211,153,0.95)]"
-                />
-              )}
-            </button>
-          </div>
-        </header>
       )}
+
+      {/* B. FULL-SCREEN LIVE MAP & ALL ITS FUNCTIONS (launched via Primary Button or Mapa tab) */}
+      {isMapView && (
+        <>
+          {/* 1. Full-Screen Live Traffic, Rain-Avoidance & SAB Bogotá Map */}
+          {mapsApiKey && !quotaExceeded ? (
+            <WazeGoogleMap
+              apiKey={mapsApiKey}
+              center={{
+                latitude: selectedLoc.latitude,
+                longitude: selectedLoc.longitude,
+                locality: activeLocalityName,
+                city: activeCityName,
+                isGps: selectedLoc.isGps,
+              }}
+              liveGps={liveGps}
+              gpsStatus={gpsStatus}
+              onRequestGps={handleRequestGps}
+              stations={stations}
+              radar={radar}
+              bogotaGeoJson={bogotaGeoJson}
+              reports={reports}
+              favorites={favorites}
+              theme={preferences.theme}
+              radarBarOpen={radarBarOpen}
+              forecastOpen={forecastSheetOpen}
+              reportOpen={reportSheetOpen}
+              onToggleRadarBar={() => setRadarBarOpen((prev) => !prev)}
+              onCloseRadarBar={() => setRadarBarOpen(false)}
+              onOpenForecast={() => {
+                setSosMenuOpen(false);
+                setRadarBarOpen(false);
+                setForecastSheetOpen(true);
+              }}
+              onOpenReport={() => {
+                setSosMenuOpen(false);
+                setRadarBarOpen(false);
+                setReportSheetOpen(true);
+              }}
+              onRefreshRadar={fetchRadar}
+              onSelectStation={(st) => setSelectedStation(st)}
+              onRouteActiveChange={setRouteActive}
+              onNavigatingChange={setIsNavigating}
+              searchRightSlot={
+                <MapWeatherCircleButton
+                  weather={weather}
+                  tempUnit={preferences.tempUnit}
+                  windUnit={preferences.windUnit}
+                  localityName={activeLocalityName}
+                  cityName={activeCityName}
+                  weatherSummaryLine={weatherSummaryLine}
+                  rainProbPct={currentRainProbPct}
+                  onOpenLocation={() => setLocationSheetOpen(true)}
+                  onOpenForecast={() => {
+                    setSosMenuOpen(false);
+                    setRadarBarOpen(false);
+                    setForecastSheetOpen(true);
+                  }}
+                />
+              }
+            />
+          ) : mapsConfigResolved || quotaExceeded ? (
+            <Suspense fallback={null}>
+              <FullScreenWeatherMap
+                center={{
+                  latitude: selectedLoc.latitude,
+                  longitude: selectedLoc.longitude,
+                  locality: activeLocalityName,
+                  city: activeCityName,
+                  isGps: selectedLoc.isGps,
+                }}
+                stations={stations}
+                radar={radar}
+                bogotaGeoJson={bogotaGeoJson}
+                favorites={favorites}
+                theme={preferences.theme}
+                radarBarOpen={radarBarOpen}
+                forecastOpen={forecastSheetOpen}
+                reportOpen={reportSheetOpen}
+                topOffsetForBanner={showQuotaBanner}
+                onToggleRadarBar={() => setRadarBarOpen((prev) => !prev)}
+                onCloseRadarBar={() => setRadarBarOpen(false)}
+                onOpenForecast={() => {
+                  setSosMenuOpen(false);
+                  setRadarBarOpen(false);
+                  setForecastSheetOpen(true);
+                }}
+                onOpenReport={() => {
+                  setSosMenuOpen(false);
+                  setRadarBarOpen(false);
+                  setReportSheetOpen(true);
+                }}
+                onRefreshRadar={fetchRadar}
+                onSelectStation={(st) => setSelectedStation(st)}
+                onRouteActiveChange={setRouteActive}
+                searchRightSlot={
+                  <MapWeatherCircleButton
+                    weather={weather}
+                    tempUnit={preferences.tempUnit}
+                    windUnit={preferences.windUnit}
+                    localityName={activeLocalityName}
+                    cityName={activeCityName}
+                    weatherSummaryLine={weatherSummaryLine}
+                    rainProbPct={currentRainProbPct}
+                    onOpenLocation={() => setLocationSheetOpen(true)}
+                    onOpenForecast={() => {
+                      setSosMenuOpen(false);
+                      setRadarBarOpen(false);
+                      setForecastSheetOpen(true);
+                    }}
+                  />
+                }
+              />
+            </Suspense>
+          ) : null}
 
       {/* Active GPS Rodada Floating Pill (only visible while riding & sheet is closed) */}
       {isRodadaActive && !profileSheetOpen && !isNavigating && passportState.activeRodada && (
         <div
           className={`fixed ${
-            showQuotaBanner ? 'top-[152px] sm:top-[106px]' : 'top-[114px] sm:top-[66px]'
+            showQuotaBanner ? 'top-[106px]' : 'top-[66px]'
           } left-3.5 sm:left-4 z-20 pointer-events-none pt-safe`}
         >
           <button
@@ -1400,50 +2116,132 @@ export default function App() {
         </div>
       )}
 
-      {/* 3. Bottom-Center Liquid Glass Dock */}
-      {!routeActive && (
-        <FunctionWheel
-          open={wheelOpen}
-          radarBarOpen={radarBarOpen}
-          sosMenuOpen={sosMenuOpen}
-          activeTab={
-            sosSheetOpen
-              ? 'sos'
-              : forecastSheetOpen
-                ? 'pronostico'
-                : alertsSheetOpen
-                  ? 'alertas'
-                  : reportSheetOpen
-                    ? 'reportar'
-                    : radarBarOpen
-                      ? 'radar'
-                      : null
-          }
-          alertCount={combinedAlerts.length}
-          sosCount={sosAlerts.length}
-          onToggleOpen={() => setWheelOpen((o) => !o)}
-          onClose={() => setWheelOpen(false)}
-          onCloseSosMenu={() => setSosMenuOpen(false)}
-          onSelectAction={handleWheelAction}
-          onSelectSosQuickAction={handleSelectSosQuickAction}
-          onCall123={handleCall123}
-        />
+          {/* 3. Shared Floating Frosted Pill Navigation Bar (Inicio · Garage · SOS · Servicios · Mapa) */}
+          {!routeActive && (
+            <TroppaBottomNavBar
+              activeTab="map"
+              onSelectHome={() => {
+                setWheelOpen(false);
+                setSosMenuOpen(false);
+                setRadarBarOpen(false);
+                setActiveView('home');
+              }}
+              onSelectGarage={() => {
+                setRadarBarOpen(false);
+                handleOpenGarageAt('resumen');
+              }}
+              onSelectSos={() => {
+                setRadarBarOpen(false);
+                setSosMenuOpen((prev) => !prev);
+              }}
+              onSelectServices={() => {
+                setRadarBarOpen(false);
+                handleOpenServicesAt('talleres');
+              }}
+              onSelectMap={() => {
+                setSosMenuOpen(false);
+                setRadarBarOpen(false);
+              }}
+              sosMenuOpen={sosMenuOpen}
+              sosCount={sosAlerts.length}
+              onCloseSosMenu={() => setSosMenuOpen(false)}
+              onSelectSosQuickAction={handleSelectSosQuickAction}
+              onCall123={handleCall123}
+            />
+          )}
+        </>
       )}
 
       {/* 4. Lazy On-Demand Modals / Bottom Sheets (only downloaded & mounted when opened) */}
       <Suspense fallback={null}>
+        {focusedSection && (
+          <FocusedSectionSheet
+            open={focusedSection !== null}
+            section={focusedSection}
+            onClose={() => setFocusedSection(null)}
+            garage={garageState}
+            onChangeGarage={(next) => handleGarageStateChange(next, { immediate: true })}
+            defaultCity={activeGarageCityCode}
+            onOpenCdaAppointments={() => handleOpenServicesAt('citas')}
+          />
+        )}
+
+        {fullVerifySheetOpen && (
+          <PremiumVehicleHistorySheet
+            open={fullVerifySheetOpen}
+            onClose={() => setFullVerifySheetOpen(false)}
+            activeVehicle={activeGarageVehicle}
+            vehicles={garageState.vehicles}
+            defaultCity={activeGarageCityCode}
+            liveCoords={liveGps ? { lat: liveGps.lat, lng: liveGps.lng } : null}
+            onBundleReceived={handlePlacApiBundleReceived}
+            onSyncBundleToGarage={handleSyncFullBundleToGarage}
+            onSavePdfToMyDocuments={handleSaveReportPdfToMyDocuments}
+          />
+        )}
+
         {garageSheetOpen && (
           <GarageSuperappSheet
             open={garageSheetOpen}
-            onClose={() => setGarageSheetOpen(false)}
+            onClose={() => {
+              setGarageSheetOpen(false);
+              setGarageInitialEditor(null);
+            }}
             garage={garageState}
-            onChangeGarage={handleGarageStateChange}
+            onChangeGarage={(next) => handleGarageStateChange(next, { immediate: true })}
             defaultCity={activeGarageCityCode}
+            initialTab={garageInitialTab}
+            initialEditorSection={garageInitialEditor}
             fuelGpsStatus={fuelGpsStatus}
             fuelGpsError={fuelGpsError}
             onToggleFuelTracking={handleToggleFuelTracking}
             onResetFuelAnchor={handleResetFuelAnchor}
             onOpenSosForVehicle={() => {
+              setSosPreset('varada');
+              setSosSheetOpen(true);
+            }}
+            onOpenMap={() => setActiveView('map')}
+          />
+        )}
+
+        {addVehicleSheetOpen && (
+          <TroppaAddVehicleSheet
+            open={addVehicleSheetOpen}
+            existingPlates={garageState.vehicles.map((v) => v.plate)}
+            defaultCity={activeGarageCityCode}
+            onClose={() => setAddVehicleSheetOpen(false)}
+            onCreateVehicle={(newVehicle) => {
+              const added = addVehicleToGarage(garageState, newVehicle);
+              if (added.duplicate) {
+                setReportToast(`La placa ${newVehicle.plate} ya está registrada en tu cuenta.`);
+                return;
+              }
+              handleGarageStateChange(
+                {
+                  ...added.next,
+                  activeVehicleId: newVehicle.id,
+                },
+                { immediate: true }
+              );
+              setReportToast(`Vehículo ${newVehicle.plate} agregado a Mis vehículos.`);
+            }}
+          />
+        )}
+
+        {servicesSheetOpen && (
+          <AutomotiveServicesSheet
+            open={servicesSheetOpen}
+            initialTab={servicesInitialTab}
+            initialCategory={servicesInitialCategory}
+            initialAppointmentKind={servicesInitialApptKind}
+            onClose={() => setServicesSheetOpen(false)}
+            activePlate={activeGarageVehicle?.plate ?? null}
+            activeVehicleType={activeGarageVehicle?.profile.vehicle.type ?? 'carro'}
+            cityCode={activeGarageCityCode}
+            cityName={activeCityName}
+            coords={{ latitude: selectedLoc.latitude, longitude: selectedLoc.longitude }}
+            onOpenMap={() => setActiveView('map')}
+            onOpenSos={() => {
               setSosPreset('varada');
               setSosSheetOpen(true);
             }}
@@ -1576,6 +2374,13 @@ export default function App() {
             onCreateRule={handleCreateRule}
             onToggleRule={handleToggleRule}
             onDeleteRule={handleDeleteRule}
+            vehicleAlerts={expirationAlertsResult.activeAlerts}
+            upcomingMilestones={expirationAlertsResult.upcomingMilestones}
+            reminderPrefs={reminderPrefs}
+            isSignedIn={Boolean(firebaseUser)}
+            onUpdateReminderPrefs={handleUpdateReminderPrefs}
+            onMarkVehicleAlertRead={handleMarkVehicleAlertRead}
+            onOpenVehicleModule={handleOpenVehicleModuleFromAlert}
           />
         )}
 

@@ -27,6 +27,7 @@ import { useFirebaseAuth } from '../../contexts/FirebaseAuthContext';
 import {
   COLOMBIAN_CITIES,
   createVehicleByPlate,
+  sanitizeAuthorizedTechnicalInfo,
   type ColombianCityCode,
   type GarageVehicleRecord,
   type VirtualGarageState,
@@ -60,6 +61,38 @@ interface MonitoringNotificationItem {
   read: boolean;
   deliveryChannel: string;
   createdAt: string;
+}
+
+const VALID_CLOUD_NOTIFICATION_CATEGORIES = new Set([
+  'soat_expiry',
+  'rtm_expiry',
+  'new_fines',
+  'fines_discount',
+  'pico_y_placa',
+  'vehicle_taxes',
+  'document_change',
+  'preventive_maintenance',
+] as const);
+
+function toCloudNotificationCategory(
+  raw: string
+):
+  | 'soat_expiry'
+  | 'rtm_expiry'
+  | 'new_fines'
+  | 'fines_discount'
+  | 'pico_y_placa'
+  | 'vehicle_taxes'
+  | 'document_change'
+  | 'preventive_maintenance' {
+  if (
+    VALID_CLOUD_NOTIFICATION_CATEGORIES.has(
+      raw as 'soat_expiry'
+    )
+  ) {
+    return raw as 'soat_expiry';
+  }
+  return 'document_change';
 }
 
 interface ProvidersStatusPayload {
@@ -105,12 +138,15 @@ export const IntegralVehicleLookupModule: React.FC<IntegralVehicleLookupModulePr
 }) => {
   const {
     user,
+    cloudData,
+    cloudSyncRevision,
     signingIn,
     authError,
     signInWithGoogle,
     signOutUser,
     getAuthHeaders,
     syncDossierToFirestore,
+    syncNotifications,
     purgeFirestoreUserData,
   } = useFirebaseAuth();
 
@@ -204,8 +240,27 @@ export const IntegralVehicleLookupModule: React.FC<IntegralVehicleLookupModulePr
           unreadCount?: number;
           lastMonitoringRunAt?: string | null;
         };
-        setNotifications(Array.isArray(nd.notifications) ? nd.notifications : []);
-        setUnreadCount(typeof nd.unreadCount === 'number' ? nd.unreadCount : 0);
+        const apiList = Array.isArray(nd.notifications) ? nd.notifications : [];
+        if (apiList.length > 0) {
+          setNotifications(apiList);
+          setUnreadCount(typeof nd.unreadCount === 'number' ? nd.unreadCount : 0);
+          if (user) {
+            syncNotifications(
+              apiList.map((n) => ({
+                id: n.id,
+                ownerId: user.uid,
+                vehicleId: n.vehicleId,
+                category: toCloudNotificationCategory(n.category),
+                dedupeKey: n.id,
+                title: n.title,
+                body: n.body,
+                severity: n.severity,
+                read: n.read,
+                createdAt: n.createdAt,
+              }))
+            );
+          }
+        }
         setLastMonitoringRunAt(nd.lastMonitoringRunAt ?? null);
       }
 
@@ -339,6 +394,17 @@ export const IntegralVehicleLookupModule: React.FC<IntegralVehicleLookupModulePr
 
   const handleSaveToVirtualGarage = (setPrimary = true) => {
     if (!selectedDossier) return;
+    const authorizedTechnicalInfo = sanitizeAuthorizedTechnicalInfo({
+      organismoTransito: selectedDossier.runt.transitAuthority ?? undefined,
+      fechaMatricula: selectedDossier.runt.initialRegistrationDate ?? undefined,
+      estadoVehiculo: selectedDossier.runt.vehicleStatus ?? undefined,
+      maskedVin: selectedDossier.runt.maskedVin ?? undefined,
+      maskedNumeroMotor: selectedDossier.runt.maskedEngineNumber ?? undefined,
+      maskedNumeroChasis: selectedDossier.runt.maskedChassisNumber ?? undefined,
+      sourceProvider: selectedDossier.runt.sourceName || 'RUNT',
+      verifiedAt: selectedDossier.lastUpdatedAt,
+    });
+
     const base = createVehicleByPlate({
       plate: selectedDossier.plate,
       type: selectedDossier.vehicleType,
@@ -352,6 +418,27 @@ export const IntegralVehicleLookupModule: React.FC<IntegralVehicleLookupModulePr
       displacementCc: selectedDossier.runt.displacementCc
         ? String(selectedDossier.runt.displacementCc)
         : '',
+      vehicleClassLabel: selectedDossier.runt.vehicleClass ?? undefined,
+      bodywork: selectedDossier.runt.bodyType ?? undefined,
+      fuelType: selectedDossier.runt.fuelType ?? undefined,
+      maskedOwnerDoc: selectedDossier.maskedOwnerDoc || undefined,
+      authorizedTechnicalInfo,
+      lookupHistory: [
+        {
+          id: `hist_${Date.now().toString(36)}`,
+          consultedAt: selectedDossier.lastUpdatedAt,
+          provider: selectedDossier.runt.sourceName || 'Consulta integral',
+          summary: [
+            selectedDossier.runt.brand,
+            selectedDossier.runt.line,
+            selectedDossier.runt.modelYear,
+          ]
+            .filter(Boolean)
+            .join(' · ') || 'Consulta integral vehicular',
+          cached: false,
+          sourcesCount: selectedDossier.providers.filter((p) => p.operational).length,
+        },
+      ],
     });
 
     const today = getTodayIsoDate();
@@ -522,9 +609,26 @@ export const IntegralVehicleLookupModule: React.FC<IntegralVehicleLookupModulePr
           unreadCount?: number;
           lastMonitoringRunAt?: string | null;
         };
-        setNotifications(Array.isArray(data.notifications) ? data.notifications : []);
+        const nextNotifs = Array.isArray(data.notifications) ? data.notifications : [];
+        setNotifications(nextNotifs);
         setUnreadCount(typeof data.unreadCount === 'number' ? data.unreadCount : 0);
         setLastMonitoringRunAt(data.lastMonitoringRunAt ?? null);
+        if (user && nextNotifs.length > 0) {
+          syncNotifications(
+            nextNotifs.map((n) => ({
+              id: n.id,
+              ownerId: user.uid,
+              vehicleId: n.vehicleId,
+              category: toCloudNotificationCategory(n.category),
+              dedupeKey: n.id,
+              title: n.title,
+              body: n.body,
+              severity: n.severity,
+              read: n.read,
+              createdAt: n.createdAt,
+            }))
+          );
+        }
         showToast(
           `Monitoreo ejecutado: ${data.summary?.evaluatedVehicles ?? 0} vehículo(s) evaluados, ${data.summary?.newNotifications ?? 0} alerta(s) nueva(s) sin duplicados.`
         );
@@ -536,21 +640,73 @@ export const IntegralVehicleLookupModule: React.FC<IntegralVehicleLookupModulePr
     }
   };
 
+  useEffect(() => {
+    if (!user) {
+      setNotifications([]);
+      setUnreadCount(0);
+      setDossiers([]);
+      return;
+    }
+    if (cloudData && cloudData.uid === user.uid && cloudData.notifications.length > 0) {
+      const mapped: MonitoringNotificationItem[] = cloudData.notifications.map((n) => {
+        const veh = cloudData.garageState.vehicles.find((v) => v.id === n.vehicleId);
+        return {
+          id: n.id,
+          vehicleId: n.vehicleId,
+          plate: veh?.plate ?? '',
+          category: n.category,
+          title: n.title,
+          body: n.body,
+          severity: n.severity,
+          read: n.read,
+          deliveryChannel: 'in_app',
+          createdAt: n.createdAt,
+        };
+      });
+      setNotifications((prev) => {
+        const byKey = new Map<string, MonitoringNotificationItem>();
+        for (const item of mapped) byKey.set(item.id, item);
+        for (const item of prev) {
+          const existing = byKey.get(item.id);
+          byKey.set(item.id, existing ? { ...existing, read: existing.read || item.read } : item);
+        }
+        const merged = Array.from(byKey.values());
+        setUnreadCount(merged.filter((item) => !item.read).length);
+        return merged;
+      });
+    }
+  }, [user, cloudData, cloudSyncRevision]);
+
   const handleMarkNotificationRead = async (notifId: string) => {
+    setNotifications((prev) => {
+      const updated = prev.map((n) => (n.id === notifId ? { ...n, read: true } : n));
+      setUnreadCount(updated.filter((n) => !n.read).length);
+      if (user) {
+        syncNotifications(
+          updated.map((n) => ({
+            id: n.id,
+            ownerId: user.uid,
+            vehicleId: n.vehicleId,
+            category: toCloudNotificationCategory(n.category),
+            dedupeKey: n.id,
+            title: n.title,
+            body: n.body,
+            severity: n.severity,
+            read: n.read,
+            createdAt: n.createdAt,
+          }))
+        );
+      }
+      return updated;
+    });
     try {
       const headers = await getAuthHeaders();
-      const resp = await fetch(
+      await fetch(
         `/api/vehicles/monitoring/notifications/${encodeURIComponent(notifId)}/read`,
         { method: 'PATCH', headers }
       );
-      if (resp.ok) {
-        setNotifications((prev) =>
-          prev.map((n) => (n.id === notifId ? { ...n, read: true } : n))
-        );
-        setUnreadCount((c) => Math.max(0, c - 1));
-      }
     } catch {
-      // Ignore transient error
+      // Offline-safe: read status is already queued/synced to Firestore
     }
   };
 

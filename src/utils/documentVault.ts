@@ -128,6 +128,25 @@ export async function downloadDocumentFromVault(
   }
 }
 
+export async function downloadPrivateFileFromUrl(
+  url: string,
+  fallbackFileName: string
+): Promise<{ ok: boolean; error?: string }> {
+  try {
+    const safeName = sanitizeDownloadFilename(fallbackFileName);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = safeName;
+    link.rel = 'noopener noreferrer';
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    return { ok: true };
+  } catch {
+    return { ok: false, error: 'No se pudo descargar el documento desde la nube privada.' };
+  }
+}
+
 export async function deleteDocumentFromVault(docId: string): Promise<void> {
   try {
     const db = await openVaultDb();
@@ -140,5 +159,30 @@ export async function deleteDocumentFromVault(docId: string): Promise<void> {
     db.close();
   } catch {
     // Ignore deletion failure if already removed
+  }
+}
+
+/**
+ * Purges ALL private cached documents from the local IndexedDB vault on sign-out
+ * without touching cloud Storage or Firestore records.
+ */
+export async function clearDocumentVault(): Promise<void> {
+  if (typeof indexedDB === 'undefined') return;
+  try {
+    const db = await openVaultDb();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(STORE_NAME, 'readwrite');
+      tx.objectStore(STORE_NAME).clear();
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+    db.close();
+  } catch {
+    // Fallback: attempt deleting the database directly
+    try {
+      indexedDB.deleteDatabase(DB_NAME);
+    } catch {
+      // ignore
+    }
   }
 }

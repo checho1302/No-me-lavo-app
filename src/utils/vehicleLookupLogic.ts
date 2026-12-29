@@ -1,7 +1,7 @@
-import type { ColombianCityCode } from './garageLogic';
-import { validateColombianPlate } from './garageLogic';
-import type { VehiclePowertrain } from './picoYPlacaLogic';
-import { evaluateDocumentStatus, getTodayIsoDate } from './vehicleLogic';
+import type { ColombianCityCode } from './garageLogic.ts';
+import { validateColombianPlate } from './garageLogic.ts';
+import type { VehiclePowertrain } from './picoYPlacaLogic.ts';
+import { evaluateDocumentStatus, getTodayIsoDate } from './vehicleLogic.ts';
 
 export type ColombianDocumentType = 'CC' | 'CE' | 'NIT' | 'TI' | 'PPT' | 'PAS';
 

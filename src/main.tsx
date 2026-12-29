@@ -15,6 +15,17 @@ try {
   // ignore storage restrictions
 }
 
+// Synchronously hydrate saved Claro / Oscuro theme before first paint
+try {
+  const rawPrefs = localStorage.getItem('nomelavo_prefs_v2');
+  const parsed = rawPrefs ? (JSON.parse(rawPrefs) as { theme?: string }) : null;
+  const isDark = parsed?.theme === 'dark';
+  document.documentElement.classList.toggle('dark', isDark);
+  document.documentElement.dataset.theme = isDark ? 'dark' : 'light';
+} catch {
+  // ignore storage restrictions
+}
+
 (window as unknown as { gm_authFailure?: () => void }).gm_authFailure = () => {
   markGoogleMapsUnavailable();
 };

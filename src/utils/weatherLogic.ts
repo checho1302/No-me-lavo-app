@@ -5,7 +5,7 @@ import type {
   RainfallLevel,
   SabAccumulationTier,
   WeatherAlert,
-} from '../types/weather';
+} from '../types/weather.ts';
 
 const EARTH_RADIUS_KM = 6371;
 

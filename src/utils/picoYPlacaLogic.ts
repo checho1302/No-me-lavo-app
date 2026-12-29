@@ -5,13 +5,13 @@ import {
   type ColombianCityCode,
   type GarageVehicleRecord,
   type TrafficLightTone,
-} from './garageLogic';
+} from './garageLogic.ts';
 import {
   formatShortDisplayDate,
   getTodayIsoDate,
   parseLocalDateOnly,
   type VehicleType,
-} from './vehicleLogic';
+} from './vehicleLogic.ts';
 
 export type VehiclePowertrain = 'combustion' | 'hibrido' | 'electrico';
 

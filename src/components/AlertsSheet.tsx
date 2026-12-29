@@ -1,7 +1,30 @@
 import React, { useState } from 'react';
-import { AlertTriangle, Bell, Plus, ShieldAlert, Trash2, X } from 'lucide-react';
+import {
+  AlertTriangle,
+  Bell,
+  CalendarClock,
+  Check,
+  CheckCircle2,
+  ChevronRight,
+  Plus,
+  ShieldAlert,
+  SlidersHorizontal,
+  Trash2,
+  X,
+} from 'lucide-react';
 import type { CustomAlertRule, LocalityOption, WeatherAlert } from '../types/weather';
 import { validateAlertRuleInput } from '../utils/weatherLogic';
+import { formatShortDisplayDate } from '../utils/vehicleLogic';
+import {
+  EXPIRATION_REMINDER_LEAD_DAYS,
+  EXPIRATION_REMINDER_MODULES,
+  EXPIRATION_REMINDER_MODULE_LABELS,
+  type EvaluatedVehicleExpirationAlert,
+  type ExpirationReminderLeadDay,
+  type ExpirationReminderModuleId,
+  type ReminderNotificationPreferences,
+  type ScheduledReminderMilestone,
+} from '../utils/dashboardLiveConnectionLogic';
 
 interface AlertsSheetProps {
   open: boolean;
@@ -21,6 +44,13 @@ interface AlertsSheetProps {
   }) => Promise<void>;
   onToggleRule: (id: string, enabled: boolean) => Promise<void>;
   onDeleteRule: (id: string) => Promise<void>;
+  vehicleAlerts?: EvaluatedVehicleExpirationAlert[];
+  upcomingMilestones?: ScheduledReminderMilestone[];
+  reminderPrefs?: ReminderNotificationPreferences;
+  isSignedIn?: boolean;
+  onUpdateReminderPrefs?: (next: ReminderNotificationPreferences) => void;
+  onMarkVehicleAlertRead?: (alertId: string) => void;
+  onOpenVehicleModule?: (moduleId: ExpirationReminderModuleId, vehicleId?: string) => void;
 }
 
 export const AlertsSheet: React.FC<AlertsSheetProps> = ({
@@ -34,6 +64,13 @@ export const AlertsSheet: React.FC<AlertsSheetProps> = ({
   onCreateRule,
   onToggleRule,
   onDeleteRule,
+  vehicleAlerts = [],
+  upcomingMilestones = [],
+  reminderPrefs,
+  isSignedIn = false,
+  onUpdateReminderPrefs,
+  onMarkVehicleAlertRead,
+  onOpenVehicleModule,
 }) => {
   const [name, setName] = useState('');
   const [selectedLocId, setSelectedLocId] = useState(defaultLocality.id);
@@ -43,6 +80,38 @@ export const AlertsSheet: React.FC<AlertsSheetProps> = ({
   const [submitting, setSubmitting] = useState(false);
 
   if (!open) return null;
+
+  const handleToggleLeadDay = (day: ExpirationReminderLeadDay) => {
+    if (!reminderPrefs || !onUpdateReminderPrefs) return;
+    const exists = reminderPrefs.reminderLeadDays.includes(day);
+    const nextLeadDays = exists
+      ? reminderPrefs.reminderLeadDays.filter((d) => d !== day)
+      : [...reminderPrefs.reminderLeadDays, day].sort((a, b) => b - a);
+    onUpdateReminderPrefs({
+      ...reminderPrefs,
+      reminderLeadDays: nextLeadDays,
+    });
+  };
+
+  const handleToggleCategory = (moduleId: ExpirationReminderModuleId) => {
+    if (!reminderPrefs || !onUpdateReminderPrefs) return;
+    const exists = reminderPrefs.reminderCategories.includes(moduleId);
+    const nextCategories = exists
+      ? reminderPrefs.reminderCategories.filter((c) => c !== moduleId)
+      : [...reminderPrefs.reminderCategories, moduleId];
+    onUpdateReminderPrefs({
+      ...reminderPrefs,
+      reminderCategories: nextCategories,
+    });
+  };
+
+  const handleTogglePushEnabled = () => {
+    if (!reminderPrefs || !onUpdateReminderPrefs) return;
+    onUpdateReminderPrefs({
+      ...reminderPrefs,
+      pushEnabled: !reminderPrefs.pushEnabled,
+    });
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -89,6 +158,8 @@ export const AlertsSheet: React.FC<AlertsSheetProps> = ({
     }
   };
 
+  const unreadVehicleAlertsCount = vehicleAlerts.filter((a) => !a.read).length;
+
   return (
     <div
       className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-950/15 dark:bg-black/35 backdrop-blur-[2px] p-0 sm:p-4"
@@ -111,7 +182,7 @@ export const AlertsSheet: React.FC<AlertsSheetProps> = ({
               Centro de alertas
             </h2>
             <p className="text-xs text-slate-600 dark:text-slate-300/80 mt-0.5">
-              Avisos oficiales y reglas personales por zona
+              Vencimientos de tus vehículos, recordatorios y clima
             </p>
           </div>
           <button
@@ -125,6 +196,237 @@ export const AlertsSheet: React.FC<AlertsSheetProps> = ({
         </div>
 
         <div className="overflow-y-auto px-5 pb-5 space-y-5">
+          {/* 1. Vehicle Expiration & Obligation Alerts */}
+          {reminderPrefs && (
+            <section className="space-y-3" aria-labelledby="vehicle-alerts-heading">
+              <div className="flex items-center justify-between gap-2 px-0.5">
+                <div className="flex items-center gap-2">
+                  <CalendarClock className="w-4 h-4 text-[#73A308] dark:text-[#B5ED33]" />
+                  <h3
+                    id="vehicle-alerts-heading"
+                    className="text-sm font-bold text-slate-900 dark:text-white font-display"
+                  >
+                    Alertas de tus vehículos
+                  </h3>
+                </div>
+                {unreadVehicleAlertsCount > 0 && (
+                  <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-[#B5ED33] text-[#1D2215] tabular-nums">
+                    {unreadVehicleAlertsCount} {unreadVehicleAlertsCount === 1 ? 'nueva' : 'nuevas'}
+                  </span>
+                )}
+              </div>
+
+              {vehicleAlerts.length > 0 ? (
+                <div className="space-y-2.5" data-testid="vehicle-expiration-alerts-list">
+                  {vehicleAlerts.map((alert) => {
+                    const toneBorder =
+                      alert.severity === 'red'
+                        ? 'border-rose-500/35 bg-rose-500/8 dark:bg-rose-500/12'
+                        : alert.severity === 'yellow'
+                          ? 'border-amber-500/35 bg-amber-500/8 dark:bg-amber-500/12'
+                          : 'border-emerald-500/30 bg-emerald-500/8 dark:bg-emerald-500/10';
+                    const toneDot =
+                      alert.severity === 'red'
+                        ? 'bg-rose-500'
+                        : alert.severity === 'yellow'
+                          ? 'bg-amber-500'
+                          : 'bg-emerald-500';
+                    return (
+                      <article
+                        key={alert.id}
+                        data-testid={`vehicle-alert-${alert.moduleId}`}
+                        className={`rounded-[20px] border p-3.5 space-y-2 transition-opacity ${toneBorder} ${
+                          alert.read ? 'opacity-70' : ''
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span
+                              aria-hidden="true"
+                              className={`w-2 h-2 rounded-full shrink-0 ${toneDot}`}
+                            />
+                            <span className="text-[11px] font-bold tracking-wider uppercase px-2 py-0.5 rounded-md bg-slate-900/8 dark:bg-white/10 text-slate-800 dark:text-slate-100 tabular-nums">
+                              {alert.plate}
+                            </span>
+                            {alert.dueDate && (
+                              <span className="text-[11px] text-slate-600 dark:text-slate-300 tabular-nums truncate">
+                                Vence {formatShortDisplayDate(alert.dueDate)}
+                              </span>
+                            )}
+                          </div>
+                          {alert.leadDays > 0 && (
+                            <span className="text-[10.5px] font-semibold text-slate-600 dark:text-slate-300 shrink-0 tabular-nums">
+                              Aviso {alert.leadDays}d
+                            </span>
+                          )}
+                        </div>
+
+                        <div>
+                          <h4 className="text-sm font-bold text-slate-900 dark:text-white leading-snug">
+                            {alert.title}
+                          </h4>
+                          <p className="text-xs text-slate-700 dark:text-slate-200 leading-relaxed mt-0.5">
+                            {alert.body}
+                          </p>
+                        </div>
+
+                        <div className="flex items-center justify-between gap-2 pt-1">
+                          {onOpenVehicleModule && (
+                            <button
+                              type="button"
+                              onClick={() => onOpenVehicleModule(alert.moduleId, alert.vehicleId)}
+                              className="inline-flex items-center gap-1 text-xs font-semibold text-slate-800 dark:text-[#B5ED33] hover:underline cursor-pointer"
+                            >
+                              <span>Revisar módulo</span>
+                              <ChevronRight className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                          {!alert.read && onMarkVehicleAlertRead ? (
+                            <button
+                              type="button"
+                              onClick={() => onMarkVehicleAlertRead(alert.id)}
+                              className="inline-flex items-center gap-1 min-h-[30px] px-2.5 rounded-full liquid-glass-chip text-[11px] font-semibold text-slate-700 dark:text-slate-200 cursor-pointer"
+                            >
+                              <Check className="w-3 h-3" />
+                              <span>Marcar leída</span>
+                            </button>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 text-[11px] text-slate-500 dark:text-slate-400">
+                              <CheckCircle2 className="w-3 h-3" />
+                              <span>Leída</span>
+                            </span>
+                          )}
+                        </div>
+                      </article>
+                    );
+                  })}
+                </div>
+              ) : (
+                <div className="rounded-[20px] liquid-glass-panel p-4 text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                  No hay vencimientos activos dentro de tus ventanas de aviso configuradas. Cuando
+                  registres o consultes las fechas reales de SOAT, tecnomecánica, licencia, seguro,
+                  impuestos o mantenimiento, Troppa calculará automáticamente los días restantes.
+                </div>
+              )}
+
+              {/* 2. Configurable 30, 15, 7, 3, and 1-day Reminder Preferences */}
+              <div
+                className="rounded-[22px] liquid-glass-panel p-4 space-y-3.5"
+                data-testid="vehicle-reminder-settings"
+              >
+                <div className="flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <SlidersHorizontal className="w-4 h-4 text-[#73A308] dark:text-[#B5ED33] shrink-0" />
+                    <div className="min-w-0">
+                      <h4 className="text-xs font-bold text-slate-900 dark:text-white">
+                        Recordatorios antes de cada vencimiento
+                      </h4>
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                        {isSignedIn
+                          ? 'Guardado en tu cuenta y sincronizado entre dispositivos.'
+                          : 'Guardado en este dispositivo. Inicia sesión para sincronizar.'}
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    data-testid="reminder-push-toggle"
+                    onClick={handleTogglePushEnabled}
+                    aria-pressed={reminderPrefs.pushEnabled}
+                    className={`min-h-[32px] px-3 rounded-full text-[11px] font-bold transition-all shrink-0 cursor-pointer ${
+                      reminderPrefs.pushEnabled
+                        ? 'bg-[#B5ED33] text-[#1D2215]'
+                        : 'liquid-glass-chip text-slate-600 dark:text-slate-300'
+                    }`}
+                  >
+                    {reminderPrefs.pushEnabled ? 'Activos' : 'Pausados'}
+                  </button>
+                </div>
+
+                {/* 30, 15, 7, 3, 1 day lead toggles */}
+                <div>
+                  <p className="text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-2">
+                    Anticipación de alertas (días antes):
+                  </p>
+                  <div className="flex flex-wrap gap-2">
+                    {EXPIRATION_REMINDER_LEAD_DAYS.map((day) => {
+                      const active = reminderPrefs.reminderLeadDays.includes(day);
+                      return (
+                        <button
+                          key={day}
+                          type="button"
+                          data-testid={`reminder-lead-${day}`}
+                          aria-pressed={active}
+                          onClick={() => handleToggleLeadDay(day)}
+                          className={`min-h-[34px] px-3 rounded-full text-xs font-semibold tabular-nums transition-all cursor-pointer ${
+                            active
+                              ? 'bg-[#2B2B2B] dark:bg-[#B5ED33] text-white dark:text-[#1D2215]'
+                              : 'liquid-glass-chip text-slate-600 dark:text-slate-300'
+                          }`}
+                        >
+                          {day} {day === 1 ? 'día' : 'días'}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Module toggles */}
+                <div>
+                  <p className="text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-2">
+                    Módulos monitoreados:
+                  </p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {EXPIRATION_REMINDER_MODULES.map((modId) => {
+                      const active = reminderPrefs.reminderCategories.includes(modId);
+                      return (
+                        <button
+                          key={modId}
+                          type="button"
+                          data-testid={`reminder-module-${modId}`}
+                          aria-pressed={active}
+                          onClick={() => handleToggleCategory(modId)}
+                          className={`min-h-[30px] px-2.5 rounded-full text-[11px] font-semibold transition-all cursor-pointer ${
+                            active
+                              ? 'bg-[#B5ED33]/30 dark:bg-[#B5ED33]/20 text-slate-900 dark:text-[#D8F983] border border-[#8AC516]/40'
+                              : 'liquid-glass-chip text-slate-500 dark:text-slate-400 opacity-75'
+                          }`}
+                        >
+                          {EXPIRATION_REMINDER_MODULE_LABELS[modId]}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Upcoming scheduled reminder dates preview */}
+                {upcomingMilestones.length > 0 && (
+                  <div className="pt-2.5 border-t border-slate-900/8 dark:border-white/10 space-y-1.5">
+                    <p className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                      Próximos recordatorios programados:
+                    </p>
+                    <div className="space-y-1">
+                      {upcomingMilestones.slice(0, 5).map((m) => (
+                        <div
+                          key={`${m.vehicleId}_${m.moduleId}_${m.dueDate}_${m.leadDays}`}
+                          className="flex items-center justify-between gap-2 text-[11px] text-slate-700 dark:text-slate-200"
+                        >
+                          <span className="truncate">
+                            <strong className="font-semibold">{m.plate}</strong> · {m.moduleLabel}{' '}
+                            ({m.leadDays}d antes)
+                          </span>
+                          <span className="font-mono tabular-nums text-slate-500 dark:text-slate-400 shrink-0">
+                            {formatShortDisplayDate(m.scheduledDate)}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            </section>
+          )}
+
           {/* Official / Preventative Alerts Section */}
           <section className="space-y-2.5" aria-labelledby="official-alerts-heading">
             <div className="flex items-center gap-2 px-0.5">

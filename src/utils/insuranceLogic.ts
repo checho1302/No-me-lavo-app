@@ -4,8 +4,8 @@ import {
   generateLocalId,
   parseLocalDateOnly,
   type VehicleType,
-} from './vehicleLogic';
-import type { TrafficLightTone } from './garageLogic';
+} from './vehicleLogic.ts';
+import type { TrafficLightTone } from './garageLogic.ts';
 
 export type AuthorizedInsurerId =
   | 'sura'

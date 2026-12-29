@@ -390,7 +390,7 @@ export const DEFAULT_COMMUNITY_FEED: CommunityCheckInPost[] = [
 
 export function createDefaultMotoPassportState(): MotoPassportState {
   return {
-    riderName: 'Motero No me lavo',
+    riderName: 'Motero Troppa',
     riderClub: 'Bogotá · Colombia',
     places: DEFAULT_PASSPORT_PLACES.map((p) => ({ ...p })),
     activeRodada: null,
@@ -823,7 +823,7 @@ export function createCommunityRide(
   const newRide: CommunityRideEvent = {
     id: generateLocalId('ride'),
     title: input.title.trim(),
-    organizer: state.riderName.trim() || 'Motero No me lavo',
+    organizer: state.riderName.trim() || 'Motero Troppa',
     dateLabel: input.dateLabel.trim() || 'Este fin de semana',
     timeLabel: input.timeLabel.trim() || '7:00 a. m.',
     meetingPoint: input.meetingPoint.trim(),
@@ -880,7 +880,7 @@ export function publishCommunityCheckIn(
 ): MotoPassportState {
   const post: CommunityCheckInPost = {
     id: generateLocalId('post'),
-    riderName: state.riderName.trim() || 'Motero No me lavo',
+    riderName: state.riderName.trim() || 'Motero Troppa',
     bikeLabel: input.bikeLabel.trim() || 'Motocicleta',
     placeName: input.placeName.trim(),
     timeLabel: 'Ahora',
@@ -1016,11 +1016,15 @@ export function parseMotoPassportState(raw: unknown): MotoPassportState {
         )
       : defaults.communityFeed;
 
+  const rawRiderName =
+    typeof obj.riderName === 'string' ? obj.riderName.trim() : '';
+  const migratedRiderName =
+    !rawRiderName || rawRiderName.toLowerCase() === 'motero no me lavo'
+      ? defaults.riderName
+      : rawRiderName;
+
   return {
-    riderName:
-      typeof obj.riderName === 'string' && obj.riderName.trim()
-        ? obj.riderName.trim()
-        : defaults.riderName,
+    riderName: migratedRiderName,
     riderClub:
       typeof obj.riderClub === 'string' && obj.riderClub.trim()
         ? obj.riderClub.trim()

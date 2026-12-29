@@ -5,7 +5,6 @@ import {
   Cloud,
   Compass,
   LocateFixed,
-  LogIn,
   LogOut,
   MapPin,
   Moon,
@@ -13,15 +12,17 @@ import {
   SlidersHorizontal,
   Sun,
   Trash2,
-  User,
   Users,
-  X,
 } from 'lucide-react';
+import { TroppaAccountIcon } from './TroppaAccountIcon';
 import { useFirebaseAuth } from '../contexts/FirebaseAuthContext';
+import { getAuthProviderDisplayLabel } from '../utils/authErrorMessages';
+import { SocialAuthButtons } from './auth/SocialAuthButtons';
 import type { FavoriteLocation, UserPreferences } from '../types/weather';
 import { PWAInstallButton } from './PWAInstallButton';
 import type { FuelGpsTrackingStatus } from './VehicleExpensesSection';
 import { GarageDashboard } from './garage/GarageDashboard';
+import { TroppaSheetShell } from './garage/TroppaSheetShell';
 import {
   PassportPlacesSection,
   type RodadaGpsStatus,
@@ -122,8 +123,19 @@ export const ProfileSheet: React.FC<ProfileSheetProps> = ({
   onDeleteFavorite,
   onOpenLocations,
 }) => {
-  const { user, signingIn, signInWithGoogle, signOutUser } = useFirebaseAuth();
+  const {
+    user,
+    signingInProvider,
+    authError,
+    signInWithGoogle,
+    signInWithApple,
+    signOutUser,
+  } = useFirebaseAuth();
   const [activeTab, setActiveTab] = useState<ProfileTab>(initialTab ?? 'pasaporte');
+  const activeProviderLabel = useMemo(
+    () => getAuthProviderDisplayLabel(user?.providerData),
+    [user]
+  );
 
   useEffect(() => {
     if (open && initialTab) {
@@ -151,111 +163,153 @@ export const ProfileSheet: React.FC<ProfileSheetProps> = ({
     { id: 'comunidad', label: 'Comunidad', icon: Users },
   ];
 
-  return (
-    <div
-      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-950/15 dark:bg-black/35 backdrop-blur-[2px] p-0 sm:p-4"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="profile-sheet-title"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
-    >
-      <div className="w-full max-w-xl safe-sheet-shell flex flex-col rounded-t-[28px] sm:rounded-[28px] liquid-glass-sheet overflow-hidden">
-        <div className="w-10 h-1.5 rounded-full bg-slate-900/20 dark:bg-white/25 mx-auto mt-3 sm:hidden" />
-
-        {/* Header with circular profile badge, Ajustes toggle & Close */}
-        <div className="flex items-center justify-between gap-3 px-5 pt-4 pb-3 border-b border-slate-900/10 dark:border-white/12">
-          <div className="flex items-center gap-3 min-w-0">
-            <div className="w-11 h-11 rounded-full liquid-glass-blue text-white flex items-center justify-center shrink-0">
-              <User className="w-5 h-5" />
-            </div>
-            <div className="min-w-0">
-              <h2
-                id="profile-sheet-title"
-                className="text-base font-bold text-slate-900 dark:text-white font-display truncate"
-              >
-                Pasaporte Motero
-              </h2>
-              <p className="text-xs text-slate-600 dark:text-slate-300/80 truncate">
-                {activeLocation.locality}, {activeLocation.city}
-              </p>
-            </div>
+  const profileTopBar = (
+    <div className="space-y-3">
+      {/* Compact User Summary + Ajustes Toggle */}
+      <div className="flex items-center justify-between gap-3">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <div className="w-10 h-10 rounded-full bg-[#2B2B2B] dark:bg-[#15181E] text-[#B5ED33] border border-transparent dark:border-white/10 flex items-center justify-center shrink-0">
+            <TroppaAccountIcon className="w-5 h-5" />
           </div>
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="min-w-0">
+            <p className="text-[14.5px] font-semibold text-[#242424] dark:text-white font-display truncate leading-tight">
+              {user
+                ? user.displayName || user.email?.split('@')[0] || 'Mi Cuenta Troppa'
+                : 'Mi Cuenta Troppa'}
+            </p>
+            <p className="text-[11.5px] font-light text-[#787D85] dark:text-[#9CA3AF] truncate mt-0.5">
+              {user
+                ? `${user.email || 'Sesión activa'} · ${activeProviderLabel}`
+                : `${activeLocation.locality}, ${activeLocation.city}`}
+            </p>
+          </div>
+        </div>
+        <button
+          type="button"
+          data-testid="profile-ajustes-btn"
+          onClick={() =>
+            setActiveTab((prev) => (prev === 'ajustes' ? 'pasaporte' : 'ajustes'))
+          }
+          aria-label="Ajustes de la aplicación"
+          aria-pressed={activeTab === 'ajustes'}
+          title="Ajustes"
+          className={`w-10 h-10 flex items-center justify-center rounded-full shrink-0 transition-all cursor-pointer ${
+            activeTab === 'ajustes'
+              ? 'bg-[#2B2B2B] dark:bg-[#B5ED33] text-[#B5ED33] dark:text-[#1D2215]'
+              : 'bg-[#F1F2F3] dark:bg-[#2C303A] text-[#3A3E45] dark:text-[#E5E7EB] hover:bg-[#E5E7EB] dark:hover:bg-[#373C48]'
+          }`}
+        >
+          <SlidersHorizontal className="w-4 h-4" />
+        </button>
+      </div>
+
+      {/* Crisp 4-Column Troppa Pill Segmented Tabs */}
+      <div
+        role="tablist"
+        aria-label="Secciones del perfil"
+        className="grid grid-cols-4 gap-1 p-1 rounded-full bg-[#F5F6F7] dark:bg-[#15181E] border border-black/[0.04] dark:border-white/[0.06]"
+      >
+        {tabs.map((tab) => {
+          const Icon = tab.icon;
+          const selected = activeTab === tab.id;
+          return (
             <button
+              key={tab.id}
               type="button"
-              onClick={() =>
-                setActiveTab((prev) => (prev === 'ajustes' ? 'pasaporte' : 'ajustes'))
-              }
-              aria-label="Ajustes de la aplicación"
-              aria-pressed={activeTab === 'ajustes'}
-              title="Ajustes"
-              className={`w-10 h-10 flex items-center justify-center rounded-full shrink-0 transition-all ${
-                activeTab === 'ajustes'
-                  ? 'liquid-glass-blue text-white'
-                  : 'liquid-glass-chip text-slate-700 dark:text-white/85'
+              role="tab"
+              aria-selected={selected}
+              onClick={() => setActiveTab(tab.id)}
+              className={`min-h-[36px] px-1.5 sm:px-2.5 rounded-full text-[11px] sm:text-[12px] transition-all inline-flex items-center justify-center gap-1 whitespace-nowrap min-w-0 cursor-pointer ${
+                selected
+                  ? 'bg-white dark:bg-[#2E323D] text-[#222222] dark:text-white font-medium shadow-[0_2px_8px_rgba(0,0,0,0.08)] dark:shadow-[0_2px_10px_rgba(0,0,0,0.35)]'
+                  : 'text-[#8E9299] dark:text-[#9CA3AF] hover:text-[#2B2B2B] dark:hover:text-white font-light'
               }`}
             >
-              <SlidersHorizontal className="w-4 h-4" />
-            </button>
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label="Cerrar perfil"
-              className="w-10 h-10 flex items-center justify-center rounded-full liquid-glass-chip text-slate-700 dark:text-white/85 shrink-0"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          </div>
-        </div>
-
-        {/* Crisp 4-Column Liquid Glass Segmented Tabs (Zero Clipping on Mobile & Desktop) */}
-        <div className="px-4 sm:px-5 pt-3 pb-2 shrink-0">
-          <div
-            role="tablist"
-            aria-label="Secciones del perfil"
-            className="grid grid-cols-4 gap-1 p-1 rounded-full liquid-glass-chip"
-          >
-            {tabs.map((tab) => {
-              const Icon = tab.icon;
-              const selected = activeTab === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={selected}
-                  onClick={() => setActiveTab(tab.id)}
-                  className={`min-h-[36px] px-1.5 sm:px-2.5 rounded-full text-[11px] sm:text-xs font-semibold transition-all inline-flex items-center justify-center gap-1 whitespace-nowrap min-w-0 ${
-                    selected
-                      ? 'liquid-glass-segment-active text-slate-900 dark:text-white'
-                      : 'text-slate-700 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white'
-                  }`}
+              <Icon className="w-3.5 h-3.5 shrink-0 hidden sm:block" />
+              <span className="truncate">{tab.label}</span>
+              {tab.id === 'rodadas' && isRiding && (
+                <span
+                  aria-label="Rodada GPS en curso"
+                  className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse shrink-0"
+                />
+              )}
+              {tab.id === 'garage' && urgentVehicleAlerts > 0 && (
+                <span
+                  aria-label={`${urgentVehicleAlerts} alertas de vehículo`}
+                  className="min-w-[16px] h-[16px] px-1 rounded-full bg-[#B5ED33] text-[#1D2215] text-[9px] font-bold inline-flex items-center justify-center tabular-nums shrink-0"
                 >
-                  <Icon className="w-3.5 h-3.5 shrink-0 hidden sm:block" />
-                  <span className="truncate">{tab.label}</span>
-                  {tab.id === 'rodadas' && isRiding && (
-                    <span
-                      aria-label="Rodada GPS en curso"
-                      className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse shrink-0"
-                    />
-                  )}
-                  {tab.id === 'garage' && urgentVehicleAlerts > 0 && (
-                    <span
-                      aria-label={`${urgentVehicleAlerts} alertas de vehículo`}
-                      className="min-w-[16px] h-[16px] px-1 rounded-full bg-amber-500 text-white text-[9px] font-bold inline-flex items-center justify-center tabular-nums shrink-0"
-                    >
-                      {urgentVehicleAlerts}
-                    </span>
-                  )}
-                </button>
-              );
-            })}
-          </div>
-        </div>
+                  {urgentVehicleAlerts}
+                </span>
+              )}
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
 
-        <div className="overflow-y-auto px-5 pb-5 pt-2 space-y-5">
+  return (
+    <TroppaSheetShell
+      open={open}
+      onClose={onClose}
+      title="MI CUENTA TROPPA"
+      titleId="profile-sheet-title"
+      closeLabel="Cerrar perfil"
+      testId="profile-sheet"
+      maxWidth="md"
+      topBar={profileTopBar}
+    >
+      <div className="flex-1 min-h-0 overflow-y-auto safe-scroll-y px-4 sm:px-5 pb-5 pt-3.5 space-y-4">
+        {/* Quick Google & Apple Sign-In Card (immediately visible when signed out outside Ajustes) */}
+          {activeTab !== 'ajustes' && (
+            <div
+              data-testid="profile-quick-auth-card"
+              className="rounded-2xl liquid-glass-panel p-4 space-y-3"
+            >
+              {user ? (
+                <div className="flex items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="text-xs font-semibold text-slate-900 dark:text-white flex items-center gap-1.5">
+                      <Cloud className="w-3.5 h-3.5 text-[#84BD11] shrink-0" />
+                      <span>Sesión activa con {activeProviderLabel}</span>
+                    </p>
+                    <p className="text-[11px] text-slate-600 dark:text-slate-300/80 truncate mt-0.5">
+                      {user.displayName || user.email}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    data-testid="profile-signout-btn"
+                    onClick={() => void signOutUser()}
+                    className="min-h-[36px] px-3 rounded-full liquid-glass-chip text-xs font-semibold text-slate-800 dark:text-slate-100 inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
+                  >
+                    <LogOut className="w-3.5 h-3.5" />
+                    Salir
+                  </button>
+                </div>
+              ) : (
+                <>
+                  <div>
+                    <p className="text-sm font-semibold text-slate-900 dark:text-white flex items-center gap-1.5">
+                      <Cloud className="w-4 h-4 text-[#84BD11] shrink-0" />
+                      <span>Inicia sesión en Troppa</span>
+                    </p>
+                    <p className="text-xs text-slate-600 dark:text-slate-300/80 mt-0.5">
+                      Sincroniza tus vehículos, vencimientos y consultas de forma segura.
+                    </p>
+                  </div>
+                  <SocialAuthButtons
+                    signingInProvider={signingInProvider}
+                    onSignInGoogle={() => void signInWithGoogle()}
+                    onSignInApple={() => void signInWithApple()}
+                    authError={authError}
+                    testIdPrefix="profile-quick-auth"
+                  />
+                </>
+              )}
+            </div>
+          )}
+
           {activeTab === 'pasaporte' && (
             <PassportPlacesSection
               passportState={passportState}
@@ -314,37 +368,42 @@ export const ProfileSheet: React.FC<ProfileSheetProps> = ({
           {activeTab === 'ajustes' && (
             <>
               {/* Account & Ley 1581 Cloud Sync */}
-              <div className="rounded-2xl liquid-glass-panel p-4 flex items-center justify-between gap-3">
-                <div className="min-w-0">
-                  <p className="text-sm font-semibold text-slate-900 dark:text-white flex items-center gap-1.5">
-                    <Cloud className="w-4 h-4 text-sky-600 dark:text-sky-400 shrink-0" />
-                    Cuenta y respaldo seguro
-                  </p>
-                  <p className="text-xs text-slate-600 dark:text-slate-300/80 truncate mt-0.5">
-                    {user
-                      ? `${user.displayName || user.email} · Protegido por Firebase Auth`
-                      : 'Inicia sesión con Google para proteger tus consultas vehiculares'}
-                  </p>
+              <div
+                data-testid="profile-ajustes-auth-card"
+                className="rounded-2xl liquid-glass-panel p-4 space-y-3"
+              >
+                <div className="flex items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="text-sm font-semibold text-slate-900 dark:text-white flex items-center gap-1.5">
+                      <Cloud className="w-4 h-4 text-sky-600 dark:text-sky-400 shrink-0" />
+                      Cuenta y respaldo seguro
+                    </p>
+                    <p className="text-xs text-slate-600 dark:text-slate-300/80 truncate mt-0.5">
+                      {user
+                        ? `${user.displayName || user.email} · Conectado con ${activeProviderLabel}`
+                        : 'Inicia sesión con Google o Apple para proteger tus consultas vehiculares'}
+                    </p>
+                  </div>
+                  {user && (
+                    <button
+                      type="button"
+                      onClick={() => void signOutUser()}
+                      className="min-h-[40px] px-3.5 rounded-full liquid-glass-chip text-xs font-semibold text-slate-800 dark:text-slate-100 inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
+                    >
+                      <LogOut className="w-3.5 h-3.5" />
+                      Salir
+                    </button>
+                  )}
                 </div>
-                {user ? (
-                  <button
-                    type="button"
-                    onClick={() => void signOutUser()}
-                    className="min-h-[40px] px-3.5 rounded-full liquid-glass-chip text-xs font-semibold text-slate-800 dark:text-slate-100 inline-flex items-center gap-1.5 shrink-0"
-                  >
-                    <LogOut className="w-3.5 h-3.5" />
-                    Salir
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    disabled={signingIn}
-                    onClick={() => void signInWithGoogle()}
-                    className="min-h-[40px] px-4 rounded-full liquid-glass-blue text-white text-xs font-semibold inline-flex items-center gap-1.5 shrink-0"
-                  >
-                    <LogIn className="w-3.5 h-3.5" />
-                    {signingIn ? 'Conectando...' : 'Google'}
-                  </button>
+
+                {!user && (
+                  <SocialAuthButtons
+                    signingInProvider={signingInProvider}
+                    onSignInGoogle={() => void signInWithGoogle()}
+                    onSignInApple={() => void signInWithApple()}
+                    authError={authError}
+                    testIdPrefix="profile-ajustes-auth"
+                  />
                 )}
               </div>
 
@@ -357,10 +416,12 @@ export const ProfileSheet: React.FC<ProfileSheetProps> = ({
                   <div className="inline-flex rounded-full liquid-glass-chip p-1 gap-1">
                     <button
                       type="button"
+                      data-testid="theme-light-btn"
+                      aria-pressed={preferences.theme === 'light'}
                       onClick={() => onUpdatePreferences({ theme: 'light' })}
-                      className={`min-h-[34px] px-3 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 transition-all ${
+                      className={`min-h-[34px] px-3 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 transition-all cursor-pointer ${
                         preferences.theme === 'light'
-                          ? 'liquid-glass-blue text-white'
+                          ? 'bg-[#2B2B2B] text-white shadow-sm'
                           : 'text-slate-700 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white'
                       }`}
                     >
@@ -368,10 +429,12 @@ export const ProfileSheet: React.FC<ProfileSheetProps> = ({
                     </button>
                     <button
                       type="button"
+                      data-testid="theme-dark-btn"
+                      aria-pressed={preferences.theme === 'dark'}
                       onClick={() => onUpdatePreferences({ theme: 'dark' })}
-                      className={`min-h-[34px] px-3 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 transition-all ${
+                      className={`min-h-[34px] px-3 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 transition-all cursor-pointer ${
                         preferences.theme === 'dark'
-                          ? 'liquid-glass-blue text-white'
+                          ? 'bg-[#B5ED33] text-[#1D2215] shadow-sm'
                           : 'text-slate-700 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white'
                       }`}
                     >
@@ -391,10 +454,11 @@ export const ProfileSheet: React.FC<ProfileSheetProps> = ({
                       <button
                         key={unit}
                         type="button"
+                        aria-pressed={preferences.tempUnit === unit}
                         onClick={() => onUpdatePreferences({ tempUnit: unit })}
-                        className={`min-h-[34px] px-3.5 rounded-full text-xs font-semibold transition-all ${
+                        className={`min-h-[34px] px-3.5 rounded-full text-xs font-semibold transition-all cursor-pointer ${
                           preferences.tempUnit === unit
-                            ? 'liquid-glass-blue text-white'
+                            ? 'bg-[#2B2B2B] text-white dark:bg-[#B5ED33] dark:text-[#1D2215] shadow-sm'
                             : 'text-slate-700 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white'
                         }`}
                       >
@@ -505,7 +569,6 @@ export const ProfileSheet: React.FC<ProfileSheetProps> = ({
             </>
           )}
         </div>
-      </div>
-    </div>
+    </TroppaSheetShell>
   );
 };

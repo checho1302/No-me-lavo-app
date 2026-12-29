@@ -1,4 +1,4 @@
-import type { LocalityOption, RadarSite } from '../types/weather';
+import type { LocalityOption, RadarSite } from '../types/weather.ts';
 
 export const COLOMBIA_LOCALITIES: LocalityOption[] = [
   {
